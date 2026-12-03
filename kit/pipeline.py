@@ -30,7 +30,7 @@ def run_pipeline(
     shutil.copy2(epub_path, bak_path)
     try:
         img_res = heal_epub_images(epub_path, bilingual=(mode == "bilingual"))
-        typo_res = polish_epub(epub_path, css_only=(css_only_typography or mode == "bilingual"), profile=profile)
+        typo_res = polish_epub(epub_path, css_only=(css_only_typography or mode == "bilingual"), profile=profile, source_path=source_path)
         toc_res = inspect_and_repair_toc(epub_path, repair_broken_anchors=True)
         gate_res = run_epub_gate(epub_path, mode=mode, source_path=source_path)
     except Exception:

@@ -21,7 +21,7 @@ EBOOK_CONVERT = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
 NS_X = {"x": XHTML_NS}
 NCX_NS = "http://www.daisy.org/z3986/2005/ncx/"
 LEAF_BLOCKS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "figcaption"})
-CONTAINER_BLOCKS = frozenset({"li", "blockquote"})
+CONTAINER_BLOCKS = frozenset({"li", "blockquote", "td", "th", "dd", "dt", "ul", "ol"})
 ALL_BLOCK_TAGS = LEAF_BLOCKS | CONTAINER_BLOCKS
 SKIP_SUBTREE_TAGS = frozenset({"script", "style", "svg", "nav"})
 

@@ -39,7 +39,7 @@ Run whenever the user updates Calibre/plugin, resets settings, or reports broken
 *(Remind the user to `Cmd + Q` restart Calibre once after `--apply` so the patched plugin zip reloads.)*
 
 ### 2. Full Post-Translation Repair, Design 101 Layout & 9-Gate Verification
-Supports `--mode only|bilingual`, `--profile auto|nonfiction|fiction`, and optional `--source "<orig.epub|pdf>"` for Gate #9 source parity:
+Supports `--mode only|bilingual`, `--profile auto|nonfiction|fiction`, and optional `--source "<orig.epub|pdf>"` (which also automatically restores any legacy flattened `<ul>`/`<ol>` lists back to structured `<li>` items and verifies Gate #9 source parity):
 ```bash
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e /Users/quanglaam/ebook-vn-studio/kit/pipeline.py -- \
   "<translated_epub>" --mode only --profile auto --source "<source_epub_or_pdf>" --json

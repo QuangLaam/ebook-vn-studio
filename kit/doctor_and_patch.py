@@ -22,6 +22,7 @@ REQUIRED_ELEMENT_MARKERS = (
     "def remove_merged_original",
     r"[^\W\d_]",
     "self.original_color",
+    "'dd', 'dl', 'dt', 'li', 'menu'",
 )
 
 RECOMMENDED_PROMPT = (

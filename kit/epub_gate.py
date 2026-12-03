@@ -69,6 +69,7 @@ def run_epub_gate(
     hardcoded_bw_inline_styles = 0
     non_nfc_paras = 0
     detached_punct_paras = 0
+    flattened_lists = 0
 
     with zipfile.ZipFile(epub_path, "r") as zf:
         validate_zip_members(zf)
@@ -111,6 +112,11 @@ def run_epub_gate(
                         threats.append({"file": name, "type": f"tag:{tag}"})
                     if tag == "meta" and (el.get("http-equiv") or "").strip().lower() == "refresh":
                         threats.append({"file": name, "type": "meta-refresh"})
+                    if tag in ("ul", "ol"):
+                        in_nav = any(isinstance(anc.tag, str) and localname(anc).lower() == "nav" for anc in el.iterancestors())
+                        has_li = any(isinstance(c.tag, str) and localname(c).lower() == "li" for c in el)
+                        if not in_nav and not has_li and len("".join(el.itertext()).strip()) >= 20:
+                            flattened_lists += 1
                     if tag in COLOR_CLEAN_TAGS:
                         st = el.get("style") or ""
                         if st and _has_hardcoded_bw_style(st):
@@ -186,12 +192,13 @@ def run_epub_gate(
             "broken_html_links": toc_report["broken_html_links"][:5],
         },
         "design_101_layout": {
-            "ok": has_editorial_css and hardcoded_bw_inline_styles == 0 and non_nfc_paras == 0 and detached_ratio_ok,
+            "ok": has_editorial_css and hardcoded_bw_inline_styles == 0 and non_nfc_paras == 0 and detached_ratio_ok and flattened_lists == 0,
             "has_editorial_css": has_editorial_css,
             "has_page_margins": has_page_margins,
             "hardcoded_bw_inline_styles": hardcoded_bw_inline_styles,
             "non_nfc_paras": non_nfc_paras,
             "detached_punct_paras": detached_punct_paras,
+            "flattened_lists": flattened_lists,
         },
     }
 

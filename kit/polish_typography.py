@@ -750,18 +750,295 @@ def style_subheadings_and_callouts(body, is_glossary_page: bool = False) -> dict
     return counts
 
 
-def polish_epub(epub_path: str, css_only: bool = False, profile: str = "auto") -> dict:
+def _is_structured_retail_epub(html_trees: list) -> bool:
+    """Detect structured retail EPUBs that already have semantic headings, asides, and figures."""
+    aside_fig = 0
+    subheads = 0
+    for root in html_trees:
+        body = root.find("./x:body", namespaces=NS)
+        if body is None:
+            continue
+        for el in body.iter():
+            if not isinstance(el.tag, str):
+                continue
+            tag = localname(el).lower()
+            if tag in ("aside", "figure"):
+                aside_fig += 1
+            elif tag in ("h2", "h3"):
+                subheads += 1
+    return aside_fig >= 5 and subheads >= 10
+
+
+def _outer_body_lists(root) -> list:
+    """Extract outermost <ul> and <ol> elements outside <nav> in document order."""
+    out = []
+
+    def walk(el):
+        if not isinstance(el.tag, str):
+            return
+        ln = localname(el).lower()
+        if ln == "nav":
+            return
+        if ln in ("ul", "ol"):
+            out.append(el)
+            return
+        for ch in el:
+            walk(ch)
+
+    body = root.find("./x:body", namespaces=NS)
+    if body is not None:
+        walk(body)
+    return out
+
+
+def _tokenize_list_units(t_el) -> list[dict]:
+    """Tokenize a flattened <ul>/<ol> into word/inline-element units without ever breaking XML tags."""
+    units = []
+    pending_br = False
+    pending_space = False
+
+    def feed_text(raw_str: str):
+        nonlocal pending_br, pending_space
+        if not raw_str:
+            return
+        for m in re.finditer(r"(\s+)|(\S+)", raw_str):
+            if m.group(1):
+                pending_space = True
+                continue
+            word = m.group(2)
+            esc_w = escape(word)
+            if (
+                not units
+                or pending_br
+                or pending_space
+                or (
+                    units[-1]["plain"].endswith((".", "?", "!", ";", ":"))
+                    and bool(re.match(rf"^[{UPPER_VI}“\"\(\d]", word))
+                )
+            ):
+                units.append({"html": esc_w, "plain": word, "br_before": pending_br})
+            else:
+                units[-1]["html"] += esc_w
+                units[-1]["plain"] += word
+            pending_br = False
+            pending_space = False
+
+    feed_text(t_el.text or "")
+    for ch in list(t_el):
+        if not isinstance(ch.tag, str):
+            feed_text(ch.tail or "")
+            continue
+        ln = localname(ch).lower()
+        if ln == "br":
+            pending_br = True
+            feed_text(ch.tail or "")
+            continue
+        frag = etree.tostring(ch, encoding="unicode", with_tail=False)
+        frag = re.sub(r'\s+xmlns="http://www\.w3\.org/1999/xhtml"', "", frag)
+        vis_plain = " ".join("".join(ch.itertext()).split())
+        if not units or pending_br or pending_space:
+            units.append({"html": frag, "plain": vis_plain or "[img]", "br_before": pending_br})
+        else:
+            units[-1]["html"] += frag
+            if vis_plain:
+                units[-1]["plain"] += vis_plain
+        pending_br = False
+        pending_space = False
+        feed_text(ch.tail or "")
+    return units
+
+
+def _compress_units_for_dp(units: list[dict], max_units: int = 180) -> list[dict]:
+    """Merge safe mid-phrase lowercase tokens if a giant list exceeds max_units so DP runs in ms."""
+    if len(units) <= max_units:
+        return units
+    merged = [dict(units[0])]
+    for u in units[1:]:
+        prev_p = merged[-1]["plain"]
+        cur_p = u["plain"]
+        is_strong_boundary = (
+            u["br_before"]
+            or bool(re.search(r"[.?!:;”\"’\)]$", prev_p))
+            or bool(re.match(rf"^[{UPPER_VI}“\"\(\d]", cur_p))
+            or "<" in u["html"]
+        )
+        if not is_strong_boundary:
+            merged[-1]["html"] += " " + u["html"]
+            merged[-1]["plain"] += " " + cur_p
+        else:
+            merged.append(dict(u))
+    return merged
+
+
+def _dp_partition_units(units: list[dict], s_items: list) -> list[tuple[int, int]]:
+    """Partition word units into len(s_items) contiguous slices via length + punctuation DP."""
+    k_cnt = len(s_items)
+    m_cnt = len(units)
+    s_lens = [max(1, len(" ".join("".join(li.itertext()).split()))) for li in s_items]
+    s_ends_q = [bool("".join(li.itertext()).strip().endswith("?")) for li in s_items]
+    s_ends_punct = [bool(re.search(r"[.?!:;”\"’\)]$", "".join(li.itertext()).strip())) for li in s_items]
+
+    total_s = float(max(1, sum(s_lens)))
+    target_frac = [ln / total_s for ln in s_lens]
+
+    prefix_chars = [0] * (m_cnt + 1)
+    for idx, u in enumerate(units):
+        prefix_chars[idx + 1] = prefix_chars[idx] + max(1, len(u["plain"])) + 1
+    total_v = float(max(1, prefix_chars[m_cnt]))
+
+    def boundary_cost(split_pos: int, prev_item_idx: int) -> float:
+        prev_u = units[split_pos - 1]["plain"]
+        next_u = units[split_pos]["plain"]
+        next_br = units[split_pos]["br_before"]
+        prev_punct = bool(re.search(r"[.?!:;”\"]$", prev_u))
+        prev_q = prev_u.endswith("?")
+        next_upper = bool(re.match(rf"^[{UPPER_VI}“\"\(\d]", next_u))
+        next_lower = bool(re.match(rf"^[{LOWER_VI}]", next_u))
+
+        cost = 0.0
+        if next_br:
+            cost -= 0.45
+        if prev_punct and next_upper:
+            cost -= 0.35
+            if prev_q and s_ends_q[prev_item_idx]:
+                cost -= 0.10
+        elif (not s_ends_punct[prev_item_idx]) and next_upper:
+            cost -= 0.18
+        elif next_upper:
+            cost -= 0.06
+        elif next_lower and not next_br and not prev_punct:
+            cost += 0.40
+        return cost
+
+    inf = 1e18
+    dp = [[inf] * (m_cnt + 1) for _ in range(k_cnt + 1)]
+    back = [[-1] * (m_cnt + 1) for _ in range(k_cnt + 1)]
+
+    # Base case: first list item (item 0) from 0..j
+    for j in range(1, m_cnt - k_cnt + 2):
+        dp[1][j] = abs((prefix_chars[j] / total_v) - target_frac[0]) * 2.0
+        back[1][j] = 0
+
+    for k in range(2, k_cnt + 1):
+        min_j = k
+        max_j = m_cnt - (k_cnt - k)
+        tf = target_frac[k - 1]
+        for j in range(min_j, max_j + 1):
+            best_val = inf
+            best_i = -1
+            for i in range(k - 1, j):
+                prev_val = dp[k - 1][i]
+                if prev_val >= inf:
+                    continue
+                vi_frac = (prefix_chars[j] - prefix_chars[i]) / total_v
+                c = prev_val + abs(vi_frac - tf) * 2.0 + boundary_cost(i, k - 2)
+                if c < best_val:
+                    best_val = c
+                    best_i = i
+            dp[k][j] = best_val
+            back[k][j] = best_i
+
+    bounds = []
+    cur_j = m_cnt
+    for k in range(k_cnt, 0, -1):
+        prev_i = back[k][cur_j]
+        bounds.append((prev_i, cur_j))
+        cur_j = prev_i
+    bounds.reverse()
+    return bounds
+
+
+def restore_flattened_lists(parsed_html: dict, source_epub_path: str | None) -> dict:
+    """Restore flattened <ul>/<ol> elements back into structured <li> items aligned with source EPUB."""
+    stats = {"lists_restored": 0, "li_items_restored": 0}
+    if not source_epub_path or not os.path.exists(source_epub_path) or not source_epub_path.lower().endswith(".epub"):
+        return stats
+
+    t_names = sorted(parsed_html.keys())
+    with zipfile.ZipFile(source_epub_path, "r") as zsrc:
+        validate_zip_members(zsrc)
+        s_names = sorted(n for n in zsrc.namelist() if n.endswith((".xhtml", ".html", ".htm")))
+
+        for s_file in s_names:
+            if s_file.endswith("toc.xhtml"):
+                continue
+            base, _ = os.path.splitext(s_file)
+            t_matches = [n for n in t_names if n == s_file or n.startswith(base + "_split_")]
+            if not t_matches:
+                continue
+
+            s_root = parse_xml_safe(zsrc.read(s_file))
+            s_lists = _outer_body_lists(s_root)
+            t_lists = []
+            for tm in t_matches:
+                t_lists.extend(_outer_body_lists(parsed_html[tm]))
+
+            if len(s_lists) != len(t_lists):
+                continue
+
+            for s_el, t_el in zip(s_lists, t_lists):
+                existing_lis = [c for c in t_el if isinstance(c.tag, str) and localname(c).lower() == "li"]
+                if existing_lis:
+                    continue
+                if not "".join(t_el.itertext()).strip():
+                    continue
+                s_items = [c for c in s_el if isinstance(c.tag, str) and localname(c).lower() == "li"]
+                if not s_items:
+                    continue
+
+                units = _tokenize_list_units(t_el)
+                k_cnt = len(s_items)
+                if k_cnt == 1 or len(units) == 0:
+                    slices = [" ".join(u["html"] for u in units)]
+                elif len(units) < k_cnt:
+                    slices = [u["html"] for u in units]
+                else:
+                    dp_units = _compress_units_for_dp(units)
+                    if len(dp_units) < k_cnt:
+                        dp_units = units
+                    bounds = _dp_partition_units(dp_units, s_items)
+                    slices = [" ".join(u["html"] for u in dp_units[a:b]) for a, b in bounds]
+
+                li_nodes = []
+                for idx, frag in enumerate(slices):
+                    li_el = parse_xml_safe(f'<li xmlns="{XHTML_NS}" dir="auto" lang="vi">{frag}</li>'.encode("utf-8"))
+                    src_cls = s_items[idx].get("class") if idx < len(s_items) else None
+                    if src_cls:
+                        li_el.set("class", src_cls)
+                    li_nodes.append(li_el)
+
+                t_el.text = None
+                for old_c in list(t_el):
+                    t_el.remove(old_c)
+                for li_el in li_nodes:
+                    t_el.append(li_el)
+
+                stats["lists_restored"] += 1
+                stats["li_items_restored"] += len(li_nodes)
+
+    return stats
+
+
+def polish_epub(
+    epub_path: str,
+    css_only: bool = False,
+    profile: str = "auto",
+    source_path: str | None = None,
+) -> dict:
     tmp_path = epub_path + ".polish.tmp"
     summary = {
         "epub": epub_path,
         "css_only": css_only,
         "requested_profile": profile,
         "resolved_profile": profile,
+        "retail_structured": False,
         "sanitized": {"dangerous_tags_removed": 0, "event_attrs_removed": 0, "dangerous_uris_removed": 0, "remote_trackers_removed": 0},
         "dropcaps_healed": 0,
         "mid_br_fixed": 0,
         "split_paragraphs_merged": 0,
         "lists_split": 0,
+        "lists_restored": 0,
+        "li_items_restored": 0,
         "subheadings": 0,
         "callouts": 0,
         "micro_typography": {"nfc_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0},
@@ -783,6 +1060,15 @@ def polish_epub(epub_path: str, css_only: bool = False, profile: str = "auto") -
         summary["resolved_profile"] = resolved_profile
         editorial_css = build_editorial_css(resolved_profile)
 
+        retail_structured = _is_structured_retail_epub(list(parsed_html.values()))
+        summary["retail_structured"] = retail_structured
+        skip_pdf_reflow = css_only or retail_structured
+
+        if source_path:
+            restored = restore_flattened_lists(parsed_html, source_path)
+            summary["lists_restored"] = restored["lists_restored"]
+            summary["li_items_restored"] = restored["li_items_restored"]
+
         css_names = sorted([n for n in namelist if n.endswith(".css")])
         non_page_css = [n for n in css_names if not n.endswith("page_styles.css")]
         main_css_target = next((n for n in non_page_css if n.endswith("stylesheet.css")), non_page_css[0] if non_page_css else None)
@@ -797,7 +1083,7 @@ def polish_epub(epub_path: str, css_only: bool = False, profile: str = "auto") -
             summary["inline_colors_cleaned"] += clean_hardcoded_theme_colors(root)
             body = root.find("./x:body", namespaces=NS)
 
-            if not css_only and body is not None:
+            if not skip_pdf_reflow and body is not None:
                 is_last_content = (name == html_names[-1])
                 summary["dropcaps_healed"] += heal_dropcaps(body)
                 summary["dropcaps_healed"] += heal_chopped_list_splits(body)
@@ -842,10 +1128,11 @@ def main():
     parser.add_argument("epub_path", help="Path to target EPUB file.")
     parser.add_argument("--css-only", action="store_true", help="Sanitize HTML & apply Design 101 CSS/micro-typography without reflowing paragraphs.")
     parser.add_argument("--profile", choices=("auto", "nonfiction", "fiction"), default="auto", help="Editorial rhythm profile.")
+    parser.add_argument("--source", default=None, help="Optional original EPUB to restore flattened <ul>/<ol> items.")
     parser.add_argument("--json", action="store_true", help="Output JSON summary.")
     args = parser.parse_args()
 
-    res = polish_epub(args.epub_path, css_only=args.css_only, profile=args.profile)
+    res = polish_epub(args.epub_path, css_only=args.css_only, profile=args.profile, source_path=args.source)
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
