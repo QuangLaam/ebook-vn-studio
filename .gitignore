@@ -1,0 +1,31 @@
+# Ebook binaries & source documents (never commit copyrighted books)
+*.epub
+*.pdf
+*.mobi
+*.azw
+*.azw3
+*.kfx
+*.kepub
+*.docx
+
+# Databases, backups, temp files
+*.db
+*.sqlite
+*.sqlite3
+*.bak
+*.tmp
+
+# Secrets & environment
+.env
+.env.*
+*secret*
+*api_key*
+
+# Per-book scratch workspaces
+workspace/*
+!workspace/.gitkeep
+
+# OS & Python artifacts
+.DS_Store
+__pycache__/
+*.py[cod]

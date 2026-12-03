@@ -1,0 +1,262 @@
+"""Diagnostic & repair tool for Calibre Ebook Translator plugin, DeepSeek config, and Calibre global defaults."""
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import zipfile
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if REPO_ROOT not in sys.path:
+    sys.path.insert(0, REPO_ROOT)
+
+PLUGIN_ZIP = os.path.expanduser("~/Library/Preferences/calibre/plugins/Ebook Translator.zip")
+PLUGIN_CFG = os.path.expanduser("~/Library/Preferences/calibre/plugins/ebook_translator.json")
+PLUGIN_BACKUP_DIR = os.path.expanduser("~/Library/Preferences/calibre/plugins/ebook-translator")
+PATCHED_ELEMENT_ASSET = os.path.join(REPO_ROOT, "kit", "assets", "patched_element.py")
+
+REQUIRED_ELEMENT_MARKERS = (
+    "def _dp_align",
+    "def _preserve_descendant_ids",
+    "def remove_merged_original",
+    r"[^\W\d_]",
+    "self.original_color",
+)
+
+RECOMMENDED_PROMPT = (
+    "You are a master book translator specializing in literary fiction and non-fiction. "
+    "Translate the given content from <slang> into natural, publication-grade <tlang>. Rules:\n"
+    "1. Genre-adaptive Vietnamese style: For literary prose and dialogue, use fluent, rhythmic Vietnamese "
+    "and natural spoken phrasing; avoid stiff word-for-word translationese (e.g., overusing \"một sự\", "
+    "\"việc mà\", \"của anh ấy/cô ấy\"). For non-fiction, use clear, accurate, idiomatic terminology.\n"
+    "2. Consistent pronouns (xưng hô): Infer character gender, age, intimacy, and hierarchy from surrounding "
+    "context and keep pronouns consistent throughout the passage.\n"
+    "3. Fidelity: Translate every sentence completely without summarizing or omitting details. "
+    "Preserve URLs/addresses as is.\n"
+    "4. Placeholders & structure: Keep every placeholder (such as {{id_0}}, {{id_1}}, {{id_000000}}) "
+    "and line breaks in their exact positions—never delete, merge, or alter them. Output ONLY the "
+    "translation, with no explanations, notes, or markdown wrappers.\n"
+    "5. Strict 1-to-1 paragraph count (CRITICAL): Input paragraphs are separated by blank lines (\\n\\n). "
+    "Output the EXACT same number of \\n\\n-separated paragraphs in 1-to-1 order—even if a sentence is split "
+    "mid-way across two paragraphs, translate each part in its own paragraph and NEVER merge two "
+    "\\n\\n-separated paragraphs into one."
+)
+
+RECOMMENDED_EXTRA_CSS = (
+    "body { line-height: 1.65; }\n"
+    "img, svg {\n"
+    "  max-width: 100% !important;\n"
+    "  max-height: 82vh !important;\n"
+    "  width: auto !important;\n"
+    "  height: auto !important;\n"
+    "  object-fit: contain;\n"
+    "  page-break-inside: avoid !important;\n"
+    "  break-inside: avoid !important;\n"
+    "}\n"
+    "h1, h2, h3 { page-break-after: avoid; break-after: avoid; }"
+)
+
+
+def check_plugin_zip() -> dict:
+    if not os.path.exists(PLUGIN_ZIP):
+        return {"ok": False, "error": f"Missing plugin zip: {PLUGIN_ZIP}"}
+    with zipfile.ZipFile(PLUGIN_ZIP, "r") as zf:
+        if "lib/element.py" not in zf.namelist():
+            return {"ok": False, "error": "lib/element.py missing inside plugin zip"}
+        src = zf.read("lib/element.py").decode("utf-8", errors="replace")
+    missing = [m for m in REQUIRED_ELEMENT_MARKERS if m not in src]
+    compiles = True
+    compile_err = None
+    try:
+        compile(src, "lib/element.py", "exec")
+    except SyntaxError as exc:
+        compiles = False
+        compile_err = str(exc)
+    return {
+        "ok": (len(missing) == 0 and compiles),
+        "missing_markers": missing,
+        "compiles": compiles,
+        "compile_error": compile_err,
+    }
+
+
+def apply_plugin_zip_patch() -> dict:
+    if not os.path.exists(PATCHED_ELEMENT_ASSET):
+        raise FileNotFoundError(f"Missing patched_element asset: {PATCHED_ELEMENT_ASSET}")
+    os.makedirs(PLUGIN_BACKUP_DIR, exist_ok=True)
+    bak_path = os.path.join(PLUGIN_BACKUP_DIR, "Ebook Translator.zip.bak")
+    shutil.copy2(PLUGIN_ZIP, bak_path)
+
+    with open(PATCHED_ELEMENT_ASSET, "r", encoding="utf-8") as f:
+        patched_src = f.read()
+    compile(patched_src, "lib/element.py", "exec")
+
+    with zipfile.ZipFile(PLUGIN_ZIP, "r") as zin:
+        raw_orig = zin.read("lib/element.py")
+        crlf = b"\r\n" in raw_orig
+        out_bytes = (patched_src.replace("\n", "\r\n") if crlf else patched_src).encode("utf-8")
+        tmp_zip = PLUGIN_ZIP + ".tmp"
+        with zipfile.ZipFile(tmp_zip, "w") as zout:
+            for item in zin.infolist():
+                if item.filename == "lib/element.py":
+                    zout.writestr(item, out_bytes)
+                else:
+                    zout.writestr(item, zin.read(item.filename))
+    shutil.move(tmp_zip, PLUGIN_ZIP)
+    shutil.copy2(PATCHED_ELEMENT_ASSET, os.path.join(PLUGIN_BACKUP_DIR, "patched_element.py"))
+    return {"patched": True, "backup": bak_path}
+
+
+def check_plugin_config() -> dict:
+    if not os.path.exists(PLUGIN_CFG):
+        return {"ok": False, "error": f"Missing config: {PLUGIN_CFG}"}
+    with open(PLUGIN_CFG, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    ds = (cfg.get("engine_preferences") or {}).get("DeepSeek") or {}
+    prompt = ds.get("prompt") or ""
+    issues = []
+    if cfg.get("translate_engine") != "DeepSeek":
+        issues.append("translate_engine != DeepSeek")
+    if cfg.get("merge_enabled") is not True:
+        issues.append("merge_enabled != True")
+    if int(cfg.get("merge_length") or 0) != 3000:
+        issues.append("merge_length != 3000")
+    if float(ds.get("temperature") or 1.0) > 0.5:
+        issues.append("temperature > 0.5")
+    if float(ds.get("request_timeout") or 0) < 120:
+        issues.append("request_timeout < 120")
+    if "<slang>" not in prompt or "<tlang>" not in prompt:
+        issues.append("prompt missing <slang> or <tlang>")
+    has_api_key = bool([k for k in (ds.get("api_keys") or []) if str(k).strip()])
+    return {
+        "ok": len(issues) == 0,
+        "issues": issues,
+        "translate_engine": cfg.get("translate_engine"),
+        "merge_enabled": cfg.get("merge_enabled"),
+        "merge_length": cfg.get("merge_length"),
+        "translation_position": cfg.get("translation_position"),
+        "temperature": ds.get("temperature"),
+        "request_timeout": ds.get("request_timeout"),
+        "has_api_key": has_api_key,
+    }
+
+
+def apply_plugin_config_patch() -> dict:
+    with open(PLUGIN_CFG, "r", encoding="utf-8") as f:
+        cfg = json.load(f)
+    shutil.copy2(PLUGIN_CFG, PLUGIN_CFG + ".bak")
+    cfg["cache_enabled"] = True
+    cfg["translate_engine"] = "DeepSeek"
+    cfg["merge_enabled"] = True
+    cfg["merge_length"] = 3000
+    ep = cfg.setdefault("engine_preferences", {})
+    ds = ep.setdefault("DeepSeek", {})
+    # Never alter or expose api_keys
+    ds.setdefault("model", "deepseek-chat")
+    ds["sampling"] = "temperature"
+    ds["temperature"] = 0.4
+    ds["top_p"] = 1.0
+    ds["stream"] = True
+    ds["concurrency_limit"] = 3
+    ds["request_interval"] = 0.5
+    ds["request_attempt"] = 3
+    ds["request_timeout"] = 120.0
+    ds["max_error_count"] = 10
+    ds["target_lang"] = "Vietnamese"
+    ds["prompt"] = RECOMMENDED_PROMPT
+    with open(PLUGIN_CFG, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    return {"config_updated": True}
+
+
+def check_calibre_common_options() -> dict:
+    try:
+        from calibre.ebooks.conversion import config as ccfg
+    except Exception as exc:
+        return {"ok": False, "error": f"Run via calibre-debug to inspect Calibre options: {exc}"}
+
+    ps = ccfg.load_defaults("page_setup")
+    lf = ccfg.load_defaults("look_and_feel")
+    issues = []
+    if ps.get("output_profile") != "tablet":
+        issues.append(f"output_profile={ps.get('output_profile')} (expected tablet)")
+    for mkey in ("margin_top", "margin_bottom", "margin_left", "margin_right"):
+        if float(ps.get(mkey) or 0) < 16.0:
+            issues.append(f"{mkey}={ps.get(mkey)} < 16")
+    if float(lf.get("minimum_line_height") or 0) < 150.0:
+        issues.append(f"minimum_line_height={lf.get('minimum_line_height')} < 150")
+    if not lf.get("insert_blank_line"):
+        issues.append("insert_blank_line is False")
+    if "max-width: 100%" not in (lf.get("extra_css") or ""):
+        issues.append("extra_css missing max-width: 100%")
+    return {
+        "ok": len(issues) == 0,
+        "issues": issues,
+        "output_profile": ps.get("output_profile"),
+        "margins": {k: ps.get(k) for k in ("margin_top", "margin_bottom", "margin_left", "margin_right")},
+        "minimum_line_height": lf.get("minimum_line_height"),
+        "insert_blank_line": lf.get("insert_blank_line"),
+    }
+
+
+def apply_calibre_common_options() -> dict:
+    from calibre.ebooks.conversion import config as ccfg
+
+    ps = ccfg.load_defaults("page_setup")
+    ps.update({
+        "output_profile": "tablet",
+        "margin_top": 18.0,
+        "margin_bottom": 18.0,
+        "margin_left": 16.0,
+        "margin_right": 16.0,
+    })
+    ccfg.save_defaults("page_setup", ps)
+
+    lf = ccfg.load_defaults("look_and_feel")
+    lf.update({
+        "minimum_line_height": 160.0,
+        "insert_blank_line": True,
+        "insert_blank_line_size": 0.8,
+        "extra_css": RECOMMENDED_EXTRA_CSS,
+    })
+    ccfg.save_defaults("look_and_feel", lf)
+    return {"calibre_defaults_updated": True}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Check or repair Calibre Ebook Translator & global defaults.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="Check current status without modifying files (default).")
+    mode.add_argument("--apply", action="store_true", help="Apply plugin patch, DeepSeek config, and Calibre defaults.")
+    parser.add_argument("--json", action="store_true", help="Print JSON output.")
+    args = parser.parse_args()
+
+    applied = {}
+    if args.apply:
+        applied["plugin_zip"] = apply_plugin_zip_patch()
+        applied["plugin_config"] = apply_plugin_config_patch()
+        applied["calibre_options"] = apply_calibre_common_options()
+
+    report = {
+        "plugin_zip": check_plugin_zip(),
+        "plugin_config": check_plugin_config(),
+        "calibre_common_options": check_calibre_common_options(),
+    }
+    if applied:
+        report["applied"] = applied
+    report["passed"] = (
+        report["plugin_zip"]["ok"]
+        and report["plugin_config"]["ok"]
+        and report["calibre_common_options"]["ok"]
+    )
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print("PASSED:" if report["passed"] else "NEEDS_ATTENTION:", json.dumps(report, ensure_ascii=False))
+    sys.exit(0 if report["passed"] else 1)
+
+
+if __name__ == "__main__":
+    main()

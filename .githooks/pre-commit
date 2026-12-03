@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# 1. Block ebook binaries, databases, backups, and temp artifacts
+staged_files="$(git diff --cached --name-only --diff-filter=ACM)"
+if [ -n "$staged_files" ]; then
+  bad_files="$(echo "$staged_files" | grep -E '\.(epub|pdf|mobi|azw3?|kfx|kepub|db|sqlite3?|bak|tmp)$' || true)"
+  if [ -n "$bad_files" ]; then
+    echo "BLOCKED [pre-commit]: Refusing to commit binary/ebook/cache/backup files:"
+    echo "$bad_files"
+    exit 1
+  fi
+fi
+
+# 2. Block API keys / secrets in staged diffs
+staged_diff="$(git diff --cached -U0 || true)"
+if [ -n "$staged_diff" ]; then
+  if echo "$staged_diff" | grep -E '^\+.*(sk-[A-Za-z0-9]{16,}|AIza[0-9A-Za-z_-]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|"api_keys"\s*:\s*\[\s*"[^"]+")' >/dev/null; then
+    echo "BLOCKED [pre-commit]: Potential API key or secret detected in staged changes."
+    exit 1
+  fi
+fi
+
+# 3. Enforce 100% offline guarantee across kit/*.py
+for pyfile in kit/*.py; do
+  [ -f "$pyfile" ] || continue
+  if grep -nE '^\s*(import|from)\s+(urllib|requests|httpx|aiohttp|socket|http\.client)\b' "$pyfile" >/dev/null; then
+    echo "BLOCKED [pre-commit]: Network module import detected in offline kit script: $pyfile"
+    exit 1
+  fi
+done
+
+exit 0
