@@ -1,4 +1,4 @@
-"""End-to-end post-translation EPUB repair pipeline with automatic backup rollback on failure."""
+"""End-to-end post-translation EPUB repair pipeline with Design 101 layout, parity checks, and atomic rollback."""
 
 import argparse
 import json
@@ -16,7 +16,13 @@ from kit.heal_images import heal_epub_images
 from kit.polish_typography import polish_epub
 
 
-def run_pipeline(epub_path: str, mode: str = "only", css_only_typography: bool = False) -> dict:
+def run_pipeline(
+    epub_path: str,
+    mode: str = "only",
+    css_only_typography: bool = False,
+    profile: str = "auto",
+    source_path: str | None = None,
+) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
 
@@ -24,9 +30,9 @@ def run_pipeline(epub_path: str, mode: str = "only", css_only_typography: bool =
     shutil.copy2(epub_path, bak_path)
     try:
         img_res = heal_epub_images(epub_path, bilingual=(mode == "bilingual"))
-        typo_res = polish_epub(epub_path, css_only=(css_only_typography or mode == "bilingual"))
+        typo_res = polish_epub(epub_path, css_only=(css_only_typography or mode == "bilingual"), profile=profile)
         toc_res = inspect_and_repair_toc(epub_path, repair_broken_anchors=True)
-        gate_res = run_epub_gate(epub_path, mode=mode)
+        gate_res = run_epub_gate(epub_path, mode=mode, source_path=source_path)
     except Exception:
         shutil.copy2(bak_path, epub_path)
         os.remove(bak_path)
@@ -36,6 +42,7 @@ def run_pipeline(epub_path: str, mode: str = "only", css_only_typography: bool =
     return {
         "epub": epub_path,
         "mode": mode,
+        "profile": typo_res["resolved_profile"],
         "images": {"stitched": img_res["stitched_count"], "dedup": img_res["bilingual_dedup_count"]},
         "typography": typo_res,
         "toc_repaired": {
@@ -48,14 +55,22 @@ def run_pipeline(epub_path: str, mode: str = "only", css_only_typography: bool =
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run full post-translation repair & 7-gate verification pipeline.")
+    parser = argparse.ArgumentParser(description="Run full post-translation repair & 9-gate verification pipeline.")
     parser.add_argument("epub_path", help="Path to target EPUB file.")
     parser.add_argument("--mode", choices=("only", "bilingual"), default="only", help="Edition mode.")
-    parser.add_argument("--css-only-typography", action="store_true", help="Keep paragraph structure untouched and apply CSS/sanitization only.")
+    parser.add_argument("--css-only-typography", action="store_true", help="Keep paragraph structure untouched and apply Design 101 CSS/micro-typography only.")
+    parser.add_argument("--profile", choices=("auto", "nonfiction", "fiction"), default="auto", help="Editorial rhythm profile.")
+    parser.add_argument("--source", default=None, help="Optional original EPUB/PDF for 1-1 parity verification.")
     parser.add_argument("--json", action="store_true", help="Output JSON summary.")
     args = parser.parse_args()
 
-    res = run_pipeline(args.epub_path, mode=args.mode, css_only_typography=args.css_only_typography)
+    res = run_pipeline(
+        args.epub_path,
+        mode=args.mode,
+        css_only_typography=args.css_only_typography,
+        profile=args.profile,
+        source_path=args.source,
+    )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

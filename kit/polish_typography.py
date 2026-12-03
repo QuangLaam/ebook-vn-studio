@@ -1,4 +1,4 @@
-"""Sanitize EPUB HTML and apply editorial Vietnamese typography (margins, lists, drop-caps, subheadings)."""
+"""Sanitize EPUB HTML and apply Design 101 editorial Vietnamese typography (hierarchy, proximity, rhythm, micro-typography, theme safety)."""
 
 import argparse
 import copy
@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sys
+import unicodedata
 import zipfile
 from xml.sax.saxutils import escape
 from lxml import etree
@@ -30,61 +31,194 @@ PAGE_CSS = """@page {
 }
 """
 
-EDITORIAL_CSS = """
-/* Editorial Vietnamese Ebook Typography */
-body.calibre, body {
+EDITORIAL_MARKER_V2 = "/* Editorial Design 101 - ebook-vn-studio v2 */"
+EDITORIAL_END_MARKER_V2 = "/* End Editorial Design 101 */"
+EDITORIAL_MARKER_V1 = "/* Editorial Vietnamese Ebook Typography */"
+
+HARDCODED_FG_BLACK = frozenset({"#000", "#000000", "#111", "#111111", "#222", "#222222", "black", "rgb(0,0,0)", "rgb(0, 0, 0)"})
+HARDCODED_BG_WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)", "rgb(255, 255, 255)"})
+COLOR_CLEAN_TAGS = frozenset({"body", "div", "p", "span", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th"})
+SKIP_MICRO_TAGS = frozenset({"script", "style", "pre", "code", "svg"})
+
+
+def detect_book_profile(html_trees: list) -> str:
+    """Detect whether an EPUB reads as fiction or nonfiction from dialogue, lists, and tables."""
+    total_paras = 0
+    dialogue_paras = 0
+    list_items = 0
+    tables = 0
+
+    for root in html_trees:
+        body = root.find("./x:body", namespaces=NS)
+        if body is None:
+            continue
+        for el in body.iter():
+            if not isinstance(el.tag, str):
+                continue
+            tag = localname(el).lower()
+            if tag == "table":
+                tables += 1
+            elif tag == "li":
+                list_items += 1
+            elif tag == "p":
+                txt = "".join(el.itertext()).strip()
+                if not txt:
+                    continue
+                total_paras += 1
+                cls = el.get("class", "")
+                if txt.startswith(("“", '"', "—", "–", "- ")):
+                    dialogue_paras += 1
+                if "list-" in cls or re.match(r"^(?:[•●○]|\d+\.\s)", txt):
+                    list_items += 1
+
+    if (
+        total_paras >= 30
+        and (dialogue_paras / total_paras) >= 0.18
+        and ((list_items + tables * 5) / total_paras) < 0.08
+    ):
+        return "fiction"
+    return "nonfiction"
+
+
+def build_editorial_css(resolved_profile: str) -> str:
+    """Build Design 101 editorial Vietnamese CSS tuned for Apple Books and E-ink readers."""
+    if resolved_profile == "fiction":
+        rhythm_css = """
+p.body-para,
+body p:not([class*="toc"]):not([class*="list-"]):not([class*="callout"]):not([class*="heading"]):not([class*="caption"]):not([class*="glossary"]) {
+  display: block;
+  margin: 0 0 0.16em 0 !important;
+  text-indent: 1.4em;
   line-height: 1.65;
-  margin: 0 0.4em;
+}
+h1 + p, h2 + p, h3 + p, hr + p, blockquote + p, p.subheading + p, p.first-para {
+  text-indent: 0 !important;
+}"""
+    else:
+        rhythm_css = """
+p.body-para,
+body p:not([class*="toc"]):not([class*="list-"]):not([class*="callout"]):not([class*="heading"]):not([class*="caption"]):not([class*="glossary"]) {
+  display: block;
+  margin: 0 0 0.82em 0 !important;
+  text-indent: 0;
+  line-height: 1.65;
+}"""
+
+    return f"""
+{EDITORIAL_MARKER_V2}
+/* Profile: {resolved_profile} */
+body, body.calibre {{
+  line-height: 1.65;
+  max-width: 38em;
+  margin: 0 auto;
+  padding: 0 0.4em;
   widows: 2;
   orphans: 2;
-}
-p.body-para, p.class_s, p.class_s1, p.calibre2, p.calibre1, p.calibre14 {
-  display: block;
-  margin: 0 0 0.85em 0 !important;
-  line-height: 1.65;
-  text-indent: 0;
-}
-h1.heading_s4a {
-  font-size: 0.9em;
+}}
+h1, h1.heading_s4c, h1.heading_s4k, p.heading_s4c {{
+  font-size: 1.55em;
+  font-weight: 700;
+  line-height: 1.26;
+  text-wrap: balance;
+  margin: 1.6em 0 0.65em 0 !important;
+  page-break-after: avoid;
+  break-after: avoid;
+}}
+h1.heading_s4a {{
+  font-size: 0.88em;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  opacity: 0.72;
+  opacity: 0.75;
   margin: 1.8em 0 0.25em 0 !important;
   page-break-after: avoid;
   break-after: avoid;
-}
-h1.heading_s4c, h1.heading_s4k, p.heading_s4c {
-  font-size: 1.45em;
+}}
+h2 {{
+  font-size: 1.28em;
   font-weight: 700;
-  line-height: 1.3;
-  margin: 0.2em 0 0.9em 0 !important;
+  line-height: 1.30;
+  text-wrap: balance;
+  margin: 1.5em 0 0.55em 0 !important;
   page-break-after: avoid;
   break-after: avoid;
-}
-p.subheading {
+}}
+h3, p.subheading {{
   display: block;
-  font-size: 1.15em;
-  font-weight: 700;
+  font-size: 1.12em;
+  font-weight: 600;
   line-height: 1.35;
-  margin: 1.45em 0 0.5em 0 !important;
+  margin: 1.35em 0 0.45em 0 !important;
   page-break-after: avoid;
   break-after: avoid;
-}
-p.list-bullet {
+}}
+h4, h5, h6 {{
+  font-size: 1.02em;
+  font-weight: 600;
+  line-height: 1.40;
+  margin: 1.2em 0 0.4em 0 !important;
+  page-break-after: avoid;
+  break-after: avoid;
+}}
+blockquote {{
+  font-size: 0.95em;
+  line-height: 1.60;
+  margin: 1.1em 1.2em;
+  padding: 0.1em 0 0.1em 0.9em;
+  border-left: 2px solid currentColor;
+  opacity: 0.92;
+}}
+figcaption, p.caption {{
+  font-size: 0.86em;
+  line-height: 1.45;
+  opacity: 0.82;
+  margin: 0.35em 0 0.9em 0 !important;
+  text-align: center;
+}}
+{rhythm_css}
+ul, ol {{
+  margin: 0.85em 0;
+  padding-left: 1.45em;
+}}
+li {{
+  margin: 0.28em 0;
+  line-height: 1.60;
+}}
+p.list-bullet {{
   display: block;
   margin: 0.35em 0 !important;
   padding-left: 1.35em;
   text-indent: -0.95em;
-  line-height: 1.6;
-}
-p.list-subbullet {
+  line-height: 1.60;
+}}
+p.list-subbullet {{
   display: block;
   margin: 0.28em 0 !important;
   padding-left: 2.5em;
   text-indent: -1.0em;
   line-height: 1.58;
-}
-p.callout-box {
+}}
+figure, .figure-block {{
+  page-break-inside: avoid;
+  break-inside: avoid;
+  margin: 1.1em auto;
+  text-align: center;
+}}
+img {{
+  max-width: 100%;
+  height: auto;
+}}
+table {{
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  font-size: 0.92em;
+}}
+th, td {{
+  border: 1px solid rgba(127, 127, 127, 0.28);
+  padding: 0.4em 0.55em;
+  text-align: left;
+}}
+p.callout-box {{
   display: block;
   margin: 1.15em 0 !important;
   padding: 0.7em 0.95em;
@@ -92,13 +226,176 @@ p.callout-box {
   background-color: rgba(127, 127, 127, 0.08);
   border-radius: 4px;
   line-height: 1.62;
-}
-p.glossary-item {
+}}
+p.glossary-item {{
   display: block;
   margin: 0.45em 0 !important;
-  line-height: 1.6;
-}
+  line-height: 1.60;
+}}
+{EDITORIAL_END_MARKER_V2}
 """
+
+
+def _is_bilingual_document(body) -> bool:
+    has_vi = False
+    has_other = False
+    for p in body.iter(f"{{{XHTML_NS}}}p"):
+        txt = "".join(p.itertext()).strip()
+        if len(txt) < 20:
+            continue
+        if p.get("lang") == "vi":
+            has_vi = True
+        else:
+            has_other = True
+        if has_vi and has_other:
+            return True
+    return False
+
+
+def _has_vi_ancestor(el, body) -> bool:
+    cur = el
+    while cur is not None:
+        if cur.get("lang") == "vi":
+            return True
+        if cur is body:
+            break
+        cur = cur.getparent()
+    return False
+
+
+def _polish_vi_text_segment(s: str) -> tuple[str, int, int]:
+    """Normalize to NFC, fix spaces before Vietnamese punctuation, and bind non-breaking spaces."""
+    orig = s
+    norm = unicodedata.normalize("NFC", s)
+    after_punct = re.sub(r"(?<=[\wÀ-ỹ”\)])[ \t]+([,;?!])", r"\1", norm)
+    punct_fixed = 1 if after_punct != norm else 0
+
+    after_label_nbsp = re.sub(
+        r"\b(Chương|Phần|Mục|Hình|Bảng|Phụ lục|Bước|Tập|Quyển)[ \t]+(\d+|[IVXLCDM]+)\b",
+        "\\1\u00A0\\2",
+        after_punct,
+    )
+    after_unit_nbsp = re.sub(
+        r"(?<=\d)[ \t]+(%|(?:km|cm|mm|kg|mg|USD|VNĐ|đồng|trang|tuổi)\b)",
+        "\u00A0\\1",
+        after_label_nbsp,
+    )
+    nbsp_bound = 1 if after_unit_nbsp != after_punct else 0
+    if after_unit_nbsp == orig:
+        return orig, 0, 0
+    return after_unit_nbsp, punct_fixed, nbsp_bound
+
+
+def polish_vi_microtypography(root, is_bilingual: bool | None = None) -> dict:
+    """Normalize Vietnamese text nodes to NFC, clean spacing before [,;?!], and bind non-breaking spaces."""
+    stats = {"nfc_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0}
+    body = root.find("./x:body", namespaces=NS)
+    if body is None:
+        return stats
+
+    if is_bilingual is None:
+        is_bilingual = _is_bilingual_document(body)
+
+    def should_skip(el) -> bool:
+        cur = el
+        while cur is not None:
+            if isinstance(cur.tag, str) and localname(cur).lower() in SKIP_MICRO_TAGS:
+                return True
+            if cur is body:
+                break
+            cur = cur.getparent()
+        return False
+
+    for el in body.iter():
+        if not isinstance(el.tag, str) or should_skip(el):
+            continue
+        el_allowed = (not is_bilingual) or _has_vi_ancestor(el, body)
+        if el.text and el_allowed:
+            was_nfc = unicodedata.is_normalized("NFC", el.text)
+            new_t, pf, nb = _polish_vi_text_segment(el.text)
+            if new_t != el.text:
+                el.text = new_t
+                if not was_nfc:
+                    stats["nfc_normalized"] += 1
+                stats["punct_spaces_fixed"] += pf
+                stats["nbsp_bound"] += nb
+
+        parent = el.getparent()
+        tail_allowed = (parent is not None) and ((not is_bilingual) or _has_vi_ancestor(parent, body))
+        if el.tail and tail_allowed and not should_skip(parent):
+            was_nfc = unicodedata.is_normalized("NFC", el.tail)
+            new_tail, pf, nb = _polish_vi_text_segment(el.tail)
+            if new_tail != el.tail:
+                el.tail = new_tail
+                if not was_nfc:
+                    stats["nfc_normalized"] += 1
+                stats["punct_spaces_fixed"] += pf
+                stats["nbsp_bound"] += nb
+
+    return stats
+
+
+def clean_hardcoded_theme_colors(root) -> int:
+    """Strip inline pure black text colors and pure white backgrounds that break Dark/Sepia modes."""
+    cleaned = 0
+    for el in root.iter():
+        if not isinstance(el.tag, str):
+            continue
+        if localname(el).lower() not in COLOR_CLEAN_TAGS:
+            continue
+        style = el.get("style")
+        if not style:
+            continue
+        kept = []
+        changed = False
+        for decl in style.split(";"):
+            part = decl.strip()
+            if not part or ":" not in part:
+                continue
+            prop, val = part.split(":", 1)
+            p_l = prop.strip().lower()
+            v_l = re.sub(r"\s*!important\s*$", "", val.strip().lower())
+            if p_l == "color" and v_l in HARDCODED_FG_BLACK:
+                changed = True
+                continue
+            if p_l in ("background", "background-color") and v_l in HARDCODED_BG_WHITE:
+                changed = True
+                continue
+            kept.append(part)
+        if changed:
+            cleaned += 1
+            if kept:
+                el.set("style", "; ".join(kept) + ";")
+            else:
+                del el.attrib["style"]
+    return cleaned
+
+
+def clean_css_hardcoded_colors(css_text: str) -> tuple[str, int]:
+    """Strip hardcoded pure black/white CSS declarations outside the injected Design 101 block."""
+    # Preserve existing non-editorial publisher rules minus explicit #000/#fff traps
+    out = re.sub(
+        r"(?i)\bcolor\s*:\s*(?:#000000|#000|#111111|#111|#222222|#222|black|rgb\(\s*0\s*,\s*0\s*,\s*0\s*\))(?:\s*!important)?\s*;?",
+        "",
+        css_text,
+    )
+    out2 = re.sub(
+        r"(?i)\bbackground(?:-color)?\s*:\s*(?:#ffffff|#fff|white|rgb\(\s*255\s*,\s*255\s*,\s*255\s*\))(?:\s*!important)?\s*;?",
+        "",
+        out,
+    )
+    return out2, (1 if out2 != css_text else 0)
+
+
+def strip_old_editorial_css(css_text: str) -> str:
+    """Remove previously injected v1 or v2 editorial CSS blocks so updates remain idempotent."""
+    if EDITORIAL_MARKER_V2 in css_text and EDITORIAL_END_MARKER_V2 in css_text:
+        pattern = re.escape(EDITORIAL_MARKER_V2) + r".*?" + re.escape(EDITORIAL_END_MARKER_V2) + r"\s*"
+        return re.sub(pattern, "", css_text, flags=re.DOTALL).rstrip()
+    if EDITORIAL_MARKER_V1 in css_text:
+        idx = css_text.find(EDITORIAL_MARKER_V1)
+        return css_text[:idx].rstrip()
+    return css_text.rstrip()
 
 
 def inner_xml(el) -> str:
@@ -201,6 +498,66 @@ def fix_mid_br(body, is_glossary_page: bool = False) -> int:
     return fixed
 
 
+def heal_chopped_list_splits(body) -> int:
+    """Rejoin false mid-word [a-f]. and date-number splits created by legacy inline-list regexes."""
+    healed = 0
+    date_nouns = r"(?:ngày|tháng|năm|thứ|số|hạng|mức|lần|vòng|quý|tầng)$"
+    children = list(body)
+    i = 0
+    while i + 1 < len(children):
+        p0, p1 = children[i], children[i + 1]
+        if not (isinstance(p0.tag, str) and isinstance(p1.tag, str)) or localname(p0) != "p" or localname(p1) != "p":
+            i += 1
+            continue
+        if p0.get("lang") != p1.get("lang"):
+            i += 1
+            continue
+        t0 = "".join(p0.itertext()).rstrip()
+        t1 = "".join(p1.itertext()).lstrip()
+        c1 = p1.get("class", "")
+
+        join_mode = None
+        if (
+            t0
+            and re.search(rf"[{LOWER_VI}{UPPER_VI}]$", t0)
+            and "list-subbullet" in c1
+            and re.match(r"^[a-f]\.\s+\S", t1)
+        ):
+            join_mode = ""
+        elif (
+            t0
+            and re.search(date_nouns, t0, flags=re.IGNORECASE)
+            and "list-bullet" in c1
+            and re.match(r"^\d{1,2}\.\s+\S", t1)
+        ):
+            join_mode = " "
+
+        if join_mode is not None:
+            pid = p1.get("id")
+            if pid:
+                sp = etree.SubElement(p0, f"{{{XHTML_NS}}}span")
+                sp.set("id", pid)
+                prev = sp.getprevious()
+                if prev is not None:
+                    prev.tail = (prev.tail or "").rstrip() + join_mode
+                else:
+                    p0.text = (p0.text or "").rstrip() + join_mode
+                sp.tail = (p1.text or "").lstrip()
+            else:
+                if len(p0) > 0:
+                    p0[-1].tail = (p0[-1].tail or "").rstrip() + join_mode + (p1.text or "").lstrip()
+                else:
+                    p0.text = (p0.text or "").rstrip() + join_mode + (p1.text or "").lstrip()
+            for ch in list(p1):
+                p0.append(ch)
+            body.remove(p1)
+            children = list(body)
+            healed += 1
+            continue
+        i += 1
+    return healed
+
+
 def merge_split_paragraphs(body) -> int:
     merged = 0
     children = list(body)
@@ -215,8 +572,11 @@ def merge_split_paragraphs(body) -> int:
             or p1.get("id") in ("aWT", "aWU", "aWV", "toc_start")
             or "heading" in p0.get("class", "")
             or "heading" in p1.get("class", "")
+            or "subheading" in p0.get("class", "")
+            or "subheading" in p1.get("class", "")
             or "toc-" in p0.get("class", "")
             or "toc-" in p1.get("class", "")
+            or "list-" in p1.get("class", "")
             or p0.get("lang") != p1.get("lang")
             or any(isinstance(c.tag, str) and localname(c) == "img" for c in p0.iter())
             or any(isinstance(c.tag, str) and localname(c) == "img" for c in p1.iter())
@@ -226,13 +586,16 @@ def merge_split_paragraphs(body) -> int:
 
         t0 = "".join(p0.itertext()).strip()
         t1 = "".join(p1.itertext()).strip()
-        if (
-            t0
+        ends_open = bool(t0 and not re.search(r'[.?!:…,"”’\)]$|^\d+$|\d+$', t0))
+        cont_lower = bool(t1 and re.match(rf"^[{LOWER_VI}]", t1) and not re.match(r"^[a-f]\.\s", t1))
+        cont_proper_pdf_break = bool(
+            len(t0) >= 80
+            and re.search(rf"[{LOWER_VI}]$", t0)
             and t1
-            and not re.search(r'[.?!:…"”’\)]$|^\d+$|\d+$', t0)
-            and re.match(rf"^[{LOWER_VI}]", t1)
-            and not re.match(r"^[a-f]\.\s", t1)
-        ):
+            and re.match(rf"^[{UPPER_VI}“\"\(]", t1)
+            and not re.match(r"^(?:[●○•\-]|(?:\d{1,2}|[a-f])\.\s|(?:Chương|Phần|Mục|Hình|Bảng|Bài tập nhanh|Suy ngẫm|Mẹo chuyên nghiệp|Lưu ý)\b)", t1)
+        )
+        if ends_open and (cont_lower or cont_proper_pdf_break):
             pid = p1.get("id")
             if pid:
                 sp = etree.SubElement(p0, f"{{{XHTML_NS}}}span")
@@ -280,13 +643,18 @@ def split_lists_and_glossary(body, is_glossary_page: bool = False) -> int:
         frag = inner_xml(p)
         frag = sub_outside_tags(frag, r"\s*([●○])\s*", r"<br/>\1 ")
         frag = re.sub(r"^(?:<br(?:\s+[^>]*)?/?>)+", "", frag)
+        # Only split inline numbered or lettered lists after sentence/clause boundaries + whitespace
         frag = sub_outside_tags(
             frag,
-            rf"(?<=[{LOWER_VI}\"”\)])\s*(?=(?:\d{{1,2}}\.\s+[{UPPER_VI}“\"]|[a-f]\.\s+[{UPPER_VI}]))",
+            rf"(?<=[.?!:;”\)])\s+(?=(?:\d{{1,2}}\.\s+[{UPPER_VI}“\"]|[a-f]\.\s+[{UPPER_VI}]))",
             "<br/>",
         )
-        frag = sub_outside_tags(frag, rf"(?<=[.?!])\s*(?=[a-f]\.\s+[{UPPER_VI}])", "<br/>")
-        frag = sub_outside_tags(frag, rf"(?<=[{UPPER_VI}]{{3}})\s*(?=\d{{1,2}}\.\s+[{UPPER_VI}])", "<br/>")
+        frag = sub_outside_tags(
+            frag,
+            rf"(?<!ngày)(?<!tháng)(?<!năm)(?<!thứ)(?<!số)(?<!lần)(?<=[{LOWER_VI}\"”\)])\s+(?=\d{{1,2}}\.\s+[{UPPER_VI}“\"])",
+            "<br/>",
+        )
+        frag = sub_outside_tags(frag, rf"(?<=[{UPPER_VI}]{{3}})\s+(?=\d{{1,2}}\.\s+[{UPPER_VI}])", "<br/>")
 
         has_br = bool(re.search(r"<br(?:\s+[^>]*)?/?>", frag))
         starts_list = bool(re.match(r"^(?:[●○]|(?:\d{1,2}|[a-f])\.\s)", txt))
@@ -382,11 +750,13 @@ def style_subheadings_and_callouts(body, is_glossary_page: bool = False) -> dict
     return counts
 
 
-def polish_epub(epub_path: str, css_only: bool = False) -> dict:
+def polish_epub(epub_path: str, css_only: bool = False, profile: str = "auto") -> dict:
     tmp_path = epub_path + ".polish.tmp"
     summary = {
         "epub": epub_path,
         "css_only": css_only,
+        "requested_profile": profile,
+        "resolved_profile": profile,
         "sanitized": {"dangerous_tags_removed": 0, "event_attrs_removed": 0, "dangerous_uris_removed": 0, "remote_trackers_removed": 0},
         "dropcaps_healed": 0,
         "mid_br_fixed": 0,
@@ -394,41 +764,67 @@ def polish_epub(epub_path: str, css_only: bool = False) -> dict:
         "lists_split": 0,
         "subheadings": 0,
         "callouts": 0,
+        "micro_typography": {"nfc_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0},
+        "inline_colors_cleaned": 0,
+        "css_colors_cleaned": 0,
     }
 
     with zipfile.ZipFile(epub_path, "r") as zin:
         validate_zip_members(zin)
+        namelist = zin.namelist()
+        html_names = sorted([n for n in namelist if n.endswith((".xhtml", ".html", ".htm"))])
+        parsed_html = {}
+
+        for name in html_names:
+            root = parse_xml_safe(zin.read(name))
+            parsed_html[name] = root
+
+        resolved_profile = detect_book_profile(list(parsed_html.values())) if profile == "auto" else profile
+        summary["resolved_profile"] = resolved_profile
+        editorial_css = build_editorial_css(resolved_profile)
+
+        css_names = sorted([n for n in namelist if n.endswith(".css")])
+        non_page_css = [n for n in css_names if not n.endswith("page_styles.css")]
+        main_css_target = next((n for n in non_page_css if n.endswith("stylesheet.css")), non_page_css[0] if non_page_css else None)
+
         updated = {}
-        html_names = sorted([n for n in zin.namelist() if n.endswith((".xhtml", ".html", ".htm"))])
+        for name in html_names:
+            root = parsed_html[name]
+            san = sanitize_xhtml_tree(root)
+            for k, v in san.items():
+                summary["sanitized"][k] += v
 
-        for name in zin.namelist():
-            if name in html_names:
-                raw_bytes = zin.read(name)
-                root = parse_xml_safe(raw_bytes)
-                san = sanitize_xhtml_tree(root)
-                for k, v in san.items():
-                    summary["sanitized"][k] += v
+            summary["inline_colors_cleaned"] += clean_hardcoded_theme_colors(root)
+            body = root.find("./x:body", namespaces=NS)
 
-                if not css_only:
-                    body = root.find("./x:body", namespaces=NS)
-                    if body is not None:
-                        is_last_content = (name == html_names[-1])
-                        summary["dropcaps_healed"] += heal_dropcaps(body)
-                        summary["mid_br_fixed"] += fix_mid_br(body, is_last_content)
-                        summary["split_paragraphs_merged"] += merge_split_paragraphs(body)
-                        summary["lists_split"] += split_lists_and_glossary(body, is_last_content)
-                        sc = style_subheadings_and_callouts(body, is_last_content)
-                        summary["subheadings"] += sc["subheadings"]
-                        summary["callouts"] += sc["callouts"]
+            if not css_only and body is not None:
+                is_last_content = (name == html_names[-1])
+                summary["dropcaps_healed"] += heal_dropcaps(body)
+                summary["dropcaps_healed"] += heal_chopped_list_splits(body)
+                summary["mid_br_fixed"] += fix_mid_br(body, is_last_content)
+                summary["split_paragraphs_merged"] += merge_split_paragraphs(body)
+                summary["lists_split"] += split_lists_and_glossary(body, is_last_content)
+                sc = style_subheadings_and_callouts(body, is_last_content)
+                summary["subheadings"] += sc["subheadings"]
+                summary["callouts"] += sc["callouts"]
 
-                updated[name] = etree.tostring(root, encoding="utf-8", xml_declaration=True)
-            elif name.endswith("page_styles.css"):
+            micro = polish_vi_microtypography(root)
+            for k, v in micro.items():
+                summary["micro_typography"][k] += v
+
+            updated[name] = etree.tostring(root, encoding="utf-8", xml_declaration=True)
+
+        for name in css_names:
+            if name.endswith("page_styles.css"):
                 updated[name] = PAGE_CSS.encode("utf-8")
-            elif name.endswith("stylesheet.css"):
-                css_text = zin.read(name).decode("utf-8", errors="ignore")
-                if "Editorial Vietnamese Ebook Typography" not in css_text:
-                    css_text = css_text.rstrip() + "\n" + EDITORIAL_CSS
-                updated[name] = css_text.encode("utf-8")
+            else:
+                raw_css = zin.read(name).decode("utf-8", errors="ignore")
+                base_css = strip_old_editorial_css(raw_css)
+                cleaned_css, c_changed = clean_css_hardcoded_colors(base_css)
+                summary["css_colors_cleaned"] += c_changed
+                if name == main_css_target:
+                    cleaned_css = cleaned_css.rstrip() + "\n" + editorial_css
+                updated[name] = cleaned_css.encode("utf-8")
 
         with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in zin.infolist():
@@ -442,13 +838,14 @@ def polish_epub(epub_path: str, css_only: bool = False) -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Sanitize and polish Vietnamese EPUB typography.")
+    parser = argparse.ArgumentParser(description="Sanitize and polish Vietnamese EPUB typography with Design 101 laws.")
     parser.add_argument("epub_path", help="Path to target EPUB file.")
-    parser.add_argument("--css-only", action="store_true", help="Sanitize HTML & apply CSS/page margins without reflowing paragraphs.")
+    parser.add_argument("--css-only", action="store_true", help="Sanitize HTML & apply Design 101 CSS/micro-typography without reflowing paragraphs.")
+    parser.add_argument("--profile", choices=("auto", "nonfiction", "fiction"), default="auto", help="Editorial rhythm profile.")
     parser.add_argument("--json", action="store_true", help="Output JSON summary.")
     args = parser.parse_args()
 
-    res = polish_epub(args.epub_path, css_only=args.css_only)
+    res = polish_epub(args.epub_path, css_only=args.css_only, profile=args.profile)
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

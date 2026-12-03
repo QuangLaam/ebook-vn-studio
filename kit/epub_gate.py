@@ -1,4 +1,4 @@
-"""Deterministic 7-gate security, integrity, layout, and TOC verifier for Vietnamese EPUBs."""
+"""Deterministic 9-gate security, integrity, Design 101 layout, TOC, and source-parity verifier for Vietnamese EPUBs."""
 
 import argparse
 import io
@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import zipfile
 from PIL import Image
 
@@ -13,8 +14,10 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from kit.compare_books import compare_books
 from kit.fix_toc import inspect_and_repair_toc
 from kit.heal_images import ink_spans, resolve_img_path, spans_overlap
+from kit.polish_typography import HARDCODED_BG_WHITE, HARDCODED_FG_BLACK, COLOR_CLEAN_TAGS
 from kit.security import (
     DANGEROUS_TAGS,
     DANGEROUS_URI_PREFIXES,
@@ -27,7 +30,27 @@ from kit.security import (
 )
 
 
-def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
+def _has_hardcoded_bw_style(style: str) -> bool:
+    for decl in style.split(";"):
+        part = decl.strip()
+        if ":" not in part:
+            continue
+        prop, val = part.split(":", 1)
+        p_l = prop.strip().lower()
+        v_l = re.sub(r"\s*!important\s*$", "", val.strip().lower())
+        if p_l == "color" and v_l in HARDCODED_FG_BLACK:
+            return True
+        if p_l in ("background", "background-color") and v_l in HARDCODED_BG_WHITE:
+            return True
+    return False
+
+
+def run_epub_gate(
+    epub_path: str,
+    mode: str = "only",
+    source_path: str | None = None,
+    require_source: bool = False,
+) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
 
@@ -41,6 +64,11 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
     mega_blobs = []
     sliced_pairs = []
     img_meta_cache = {}
+    has_editorial_css = False
+    has_page_margins = False
+    hardcoded_bw_inline_styles = 0
+    non_nfc_paras = 0
+    detached_punct_paras = 0
 
     with zipfile.ZipFile(epub_path, "r") as zf:
         validate_zip_members(zf)
@@ -53,6 +81,14 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
             return img_meta_cache[zp]
 
         for name in sorted(namelist):
+            if name.endswith(".css"):
+                css_txt = zf.read(name).decode("utf-8", errors="ignore")
+                if "Editorial Design 101" in css_txt or "Editorial Vietnamese Ebook Typography" in css_txt:
+                    has_editorial_css = True
+                if "@page" in css_txt:
+                    has_page_margins = True
+                continue
+
             if name.endswith((".xhtml", ".html", ".htm", ".ncx", ".opf")):
                 raw = zf.read(name)
                 try:
@@ -75,6 +111,11 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
                         threats.append({"file": name, "type": f"tag:{tag}"})
                     if tag == "meta" and (el.get("http-equiv") or "").strip().lower() == "refresh":
                         threats.append({"file": name, "type": "meta-refresh"})
+                    if tag in COLOR_CLEAN_TAGS:
+                        st = el.get("style") or ""
+                        if st and _has_hardcoded_bw_style(st):
+                            hardcoded_bw_inline_styles += 1
+
                     for attr_name, attr_val in el.attrib.items():
                         al = attr_name.lower()
                         vl = (attr_val or "").strip().lower()
@@ -86,10 +127,14 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
                             elif tag == "img" and attr_name == "src" and vl.startswith(("http://", "https://")):
                                 threats.append({"file": name, "type": f"remote_img:{vl[:40]}"})
 
-                    # Check sliced image strips
                     ch = list(el)
                     for k in range(len(ch) - 1):
-                        if isinstance(ch[k].tag, str) and isinstance(ch[k + 1].tag, str) and localname(ch[k]) == "img" and localname(ch[k + 1]) == "img":
+                        if (
+                            isinstance(ch[k].tag, str)
+                            and isinstance(ch[k + 1].tag, str)
+                            and localname(ch[k]) == "img"
+                            and localname(ch[k + 1]) == "img"
+                        ):
                             if not (ch[k].tail and ch[k].tail.strip()):
                                 pa = resolve_img_path(name, ch[k].get("src", ""))
                                 pb = resolve_img_path(name, ch[k + 1].get("src", ""))
@@ -104,19 +149,24 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
                     if not txt:
                         continue
                     total_paras += 1
+                    no_urls = re.sub(r"https?://\S+", "", txt)
                     if p.get("lang") == "vi":
                         vi_paras += 1
+                        if not unicodedata.is_normalized("NFC", txt):
+                            non_nfc_paras += 1
+                        if re.search(r"[\wÀ-ỹ][ \t]+[?!;]", no_urls):
+                            detached_punct_paras += 1
                         br_count = len(p.findall(f".//{{{XHTML_NS}}}br"))
                         if br_count >= 4 and len(txt) >= 500:
-                            mega_blobs.append({"file": name, "br_count": br_count, "len": len(txt), "preview": txt[:80]})
+                            mega_blobs.append({"file": name, "br_count": br_count, "len": len(txt), "preview": txt[:60]})
                     elif mode == "only":
-                        no_urls = re.sub(r"https?://\S+", "", txt)
                         alpha_words = re.findall(r"\b[A-Za-z]{4,}\b", no_urls)
                         if len(alpha_words) >= 5:
-                            en_prose_paras.append({"file": name, "preview": txt[:90]})
+                            en_prose_paras.append({"file": name, "preview": txt[:60]})
 
     toc_report = inspect_and_repair_toc(epub_path, repair_broken_anchors=False)
     en_ratio_ok = (len(en_prose_paras) <= 5) or (total_paras > 0 and (len(en_prose_paras) / total_paras) < 0.01)
+    detached_ratio_ok = (detached_punct_paras / max(1, vi_paras)) <= 0.02
 
     gates = {
         "zip_and_xml_valid": {"ok": len(xml_errors) == 0, "errors": xml_errors},
@@ -135,7 +185,31 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
             "broken_ncx": toc_report["broken_ncx"][:5],
             "broken_html_links": toc_report["broken_html_links"][:5],
         },
+        "design_101_layout": {
+            "ok": has_editorial_css and hardcoded_bw_inline_styles == 0 and non_nfc_paras == 0 and detached_ratio_ok,
+            "has_editorial_css": has_editorial_css,
+            "has_page_margins": has_page_margins,
+            "hardcoded_bw_inline_styles": hardcoded_bw_inline_styles,
+            "non_nfc_paras": non_nfc_paras,
+            "detached_punct_paras": detached_punct_paras,
+        },
     }
+
+    if source_path:
+        cmp = compare_books(source_path, epub_path, mode=mode)
+        gates["source_parity"] = {
+            "ok": cmp["passed"],
+            "skipped": False,
+            "book_char_ratio": cmp["checks"]["flow_completeness"]["book_char_ratio"],
+            "failed_dimensions": [k for k, v in cmp["checks"].items() if not v["ok"]],
+            "checks": cmp["checks"],
+        }
+    else:
+        gates["source_parity"] = {
+            "ok": not require_source,
+            "skipped": True,
+            "note": "Pass --source <orig.epub|pdf> to run 1-1 source-vs-translation parity check",
+        }
 
     passed = all(g["ok"] for g in gates.values())
     return {
@@ -148,14 +222,16 @@ def run_epub_gate(epub_path: str, mode: str = "only") -> dict:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run 7-gate security & quality check on Vietnamese EPUB.")
+    parser = argparse.ArgumentParser(description="Run 9-gate security, Design 101, and source-parity check on Vietnamese EPUB.")
     parser.add_argument("epub_path", help="Path to target EPUB file.")
     parser.add_argument("--mode", choices=("only", "bilingual"), default="only", help="Expected edition mode.")
+    parser.add_argument("--source", default=None, help="Optional original EPUB/PDF for 1-1 parity verification.")
+    parser.add_argument("--require-source", action="store_true", help="Fail gate if --source is omitted.")
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any gate fails.")
     parser.add_argument("--json", action="store_true", help="Print JSON report.")
     args = parser.parse_args()
 
-    report = run_epub_gate(args.epub_path, mode=args.mode)
+    report = run_epub_gate(args.epub_path, mode=args.mode, source_path=args.source, require_source=args.require_source)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
