@@ -114,6 +114,15 @@ body, body.calibre {{
   padding: 0 0.4em;
   widows: 2;
   orphans: 2;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}}
+h1, h2, h3, h4, h5, h6, p, li, a {{
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}}
+[hidden], nav[hidden], nav.guidelist {{
+  display: none !important;
 }}
 h1, h1.heading_s4c, h1.heading_s4k, p.heading_s4c {{
   font-size: 1.55em;
@@ -231,6 +240,55 @@ p.glossary-item {{
   display: block;
   margin: 0.45em 0 !important;
   line-height: 1.60;
+}}
+nav#toc ol, nav[role="doc-toc"] ol, ol.toc-root, ol.toc-sublist {{
+  list-style: none !important;
+  margin: 0 !important;
+  padding-left: 0 !important;
+}}
+ol.toc-sublist, nav#toc ol ol {{
+  padding-left: 1.15em !important;
+  margin-top: 0.18em !important;
+}}
+nav#toc a, ol.toc-root a {{
+  text-decoration: none !important;
+  color: inherit !important;
+}}
+nav ol li.toc-part, li.toc-part {{
+  list-style: none !important;
+  margin: 1.35em 0 0.35em 0 !important;
+  padding-top: 0.55em;
+  border-top: 1px solid rgba(127, 127, 127, 0.28);
+  font-size: 1.06em;
+  font-weight: 700;
+  line-height: 1.32;
+  page-break-after: avoid;
+  break-after: avoid;
+}}
+nav ol li.toc-chap, li.toc-chap {{
+  list-style: none !important;
+  margin: 0.68em 0 0.22em 0 !important;
+  font-size: 0.98em;
+  font-weight: 700;
+  line-height: 1.38;
+  page-break-after: avoid;
+  break-after: avoid;
+}}
+nav ol li.toc-sec, li.toc-sec, li.toc-head-1 {{
+  list-style: none !important;
+  margin: 0.20em 0 !important;
+  font-size: 0.91em;
+  font-weight: 400;
+  line-height: 1.40;
+  opacity: 0.90;
+}}
+nav ol li.toc-subsec, li.toc-subsec, li.toc-head-2 {{
+  list-style: none !important;
+  margin: 0.13em 0 !important;
+  font-size: 0.85em;
+  font-weight: 400;
+  line-height: 1.36;
+  opacity: 0.74;
 }}
 {EDITORIAL_END_MARKER_V2}
 """

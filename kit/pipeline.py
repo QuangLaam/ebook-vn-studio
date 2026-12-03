@@ -48,6 +48,7 @@ def run_pipeline(
         "toc_repaired": {
             "ncx": len(toc_res["repaired_ncx"]),
             "html": len(toc_res["repaired_html_links"]),
+            "nav_toc": toc_res.get("rebuilt_nav_toc", 0),
         },
         "gate": gate_res,
         "passed": gate_res["passed"],
