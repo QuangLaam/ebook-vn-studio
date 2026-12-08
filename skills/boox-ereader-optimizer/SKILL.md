@@ -1,0 +1,59 @@
+---
+name: boox-ereader-optimizer
+description: >-
+  Tối ưu tốc độ máy đọc sách Onyx Boox (Go 6, Poke, Page, Leaf, Palma...) qua ADB từ macOS hoặc Linux/WSL,
+  chẩn đoán nghẽn RAM/ZRAM, khóa tiến trình chạy ngầm an toàn cho Boox OS 4.x, cài đặt & cấu hình
+  trình đọc sách siêu nhẹ KOReader (giao diện Tiếng Việt, font Noto Serif nét sâu trên E-Ink),
+  tích hợp Từ điển Anh-Việt StarDict 235.561 từ offline, dịch đoạn văn tự động 1 chạm không giới hạn,
+  đồng bộ tiến độ đọc về Thư viện Boox và trích xuất Highlight ra Markdown.
+  Kích hoạt khi người dùng muốn tối ưu máy đọc sách Boox bị chậm, cài KOReader, cài từ điển dịch
+  cho máy Boox, rút highlight, hoặc khôi phục cài đặt ADB trên máy Boox.
+---
+
+# Boox E-Reader Optimizer & KOReader Vietnamese Kit (`boox-ereader-optimizer`)
+
+Quy trình chuẩn hóa đa nền tảng (macOS & Linux/WSL) để tối ưu máy đọc sách Onyx Boox RAM thấp (như Boox Go 6 2GB RAM) qua cáp USB-C mà không cần root và có thể hoàn tác 100%.
+
+## Quy tắc an toàn bắt buộc trên Boox OS 4.x (Lessons Learned)
+
+1. **Tuyệt đối KHÔNG đóng băng `com.onyx.android.ksync`**: Trên Firmware 4.x, tab `Thư viện` (`com.onyx`) truy vấn `KSyncRecordContentProvider` của `ksync` để tải danh sách sách. Tắt gói này sẽ làm kệ sách báo *"Không có sách"* dù file sách trong `/sdcard/Books` vẫn còn nguyên.
+2. **Tuyệt đối KHÔNG `pm disable-user` và KHÔNG khóa `RUN_ANY_IN_BACKGROUND ignore` đối với `com.onyx.kreader` (NeoReader)**: Thư viện chính của Boox gọi dịch vụ quét metadata chạy nền của `kreader` để tự động thêm sách mới và trích xuất ảnh bìa lên kệ `Thư viện`. Chỉ cần đặt **KOReader** làm trình đọc mặc định (`Mở bằng → KOReader → Đặt làm mặc định`) và `am force-stop com.onyx.kreader` là giao diện đọc ~389 MB của NeoReader sẽ không bao giờ mở, nhưng kệ sách chính của Boox vẫn tự nhận sách mới mượt mà.
+3. **Luôn dùng `--user 0` khi gọi `am start` trên Boox OS 4.x**: Ví dụ `adb shell am start --user 0 -n org.koreader.launcher/org.koreader.launcher.MainActivity`.
+4. **Cách bật Gỡ lỗi USB trên Boox OS 4.x tiếng Việt**: Vào tab **Ứng dụng** (biểu tượng thứ 4 dưới đáy) → chạm menu **3 gạch ngang (`≡`)** góc trên phải → **Quản lý ứng dụng** → bật **Chế độ gỡ lỗi USB** (hoặc mở *Thông tin ứng dụng → Hiển thị hệ thống → Cài đặt → Mở → Giới thiệu về máy tính bảng → chạm 7 lần Số bản dựng*).
+5. **Dịch đoạn văn 100% Offline không cần Wi-Fi (`offlinetranslate.koplugin`)**:
+   - Plugin [offlinetranslate.koplugin](./templates/offlinetranslate.koplugin/main.lua) tự động kiểm tra trạng thái mạng: khi bật Wi-Fi thì dùng hộp dịch nội bộ KOReader; khi tắt Wi-Fi thì tự động chuyển đoạn bôi đen sang thẻ nổi **Google Dịch (`ACTION_PROCESS_TEXT`)** dùng gói Tiếng Việt Offline đã tải sẵn.
+   - Lưu ý mở ứng dụng **Dịch** 1 lần để tải gói **Tiếng Việt ngoại tuyến**, chọn cố định ngôn ngữ nguồn **`Anh` → `Việt`** trên thẻ dịch nổi (không để *Phát hiện ngôn ngữ* khi tắt mạng), và nhấn giữ biểu tượng **Dịch** / **KOReader** / **Onyx Sync** trong tab `Ứng dụng` chọn **Unfreeze** để Boox không tự đóng băng lại.
+6. **Đồng bộ tiến độ đọc về Thư viện Boox & Hiển thị kệ sách (`onyxbooxsync`)**:
+   - Script `apply` tự tải và cài đặt `onyx-sync.apk` + plugin `onyxbooxsync.koplugin` (từ `Tukks/onyxbooxsync.koplugin`), cấp quyền `MANAGE_EXTERNAL_STORAGE` và đánh thức app một lần để đồng bộ `% tiến độ` và `lastAccess` từ KOReader sang `Thư viện` chính của Boox.
+   - Trên tab `Thư viện`, hướng dẫn người dùng: bấm menu `≡` → `Quét` → **`Quét bìa sách`**; vào `Cài đặt thư viện` đổi `Tiêu đề sách` thành hiển thị theo **Tiêu đề sách**; chuyển kệ sang **Chế độ Danh sách**; và trong `Lọc và Phân loại` chọn sắp xếp theo **Thời gian đọc** (giảm dần) để sách đang đọc luôn hiện đầu tiên.
+
+## Các lệnh thực thi chuẩn
+
+Sử dụng script đa nền tảng tại [boox-optimize.sh](./scripts/boox-optimize.sh) (tự động tải & lưu cache KOReader, Từ điển Anh–Việt và Onyx Progress Sync vào `<repo_root>/workspace/boox-cache/`):
+
+1. **Chẩn đoán chỉ đọc & sao lưu trước khi can thiệp:**
+   ```bash
+   ./scripts/boox-optimize.sh audit
+   ```
+2. **Tối ưu trọn gói (Giữ CH Play + Dừng NeoReader + Cài KOReader + Từ điển 235k từ + Dịch Offline + Đồng bộ Thư viện):**
+   ```bash
+   ./scripts/boox-optimize.sh apply
+   ```
+   *Tùy chọn mở rộng:*
+   - `--reset-koreader-config`: Ghi đè lại cấu hình chuẩn [settings.reader.lua](./templates/settings.reader.lua) và [defaults.custom.lua](./templates/defaults.custom.lua) (font `Noto Serif` cỡ `23`, độ đậm mực `gamma 25`, giãn dòng `125%`, chạm giữa mở cỡ chữ tránh `BOOX EinkWise`, chạm 1 từ tra từ điển offline, bôi đen 2+ từ tự dịch sang Tiếng Việt).
+   - `--refresh-cache`: Tự tải bản KOReader ARM64, từ điển `redphx/tudien` và `Tukks/onyxbooxsync.koplugin` mới nhất từ GitHub.
+   - `--disable-gms`: Đóng băng thêm Google Play Services & CH Play cho máy chỉ đọc thuần offline.
+3. **Trích xuất toàn bộ Highlight & Ghi chú ra file Markdown:**
+   ```bash
+   ./scripts/boox-optimize.sh highlights
+   ```
+   *(Kết quả từng cuốn sách và file tổng hợp `ALL-HIGHLIGHTS.md` được xuất ra `<repo_root>/workspace/boox-highlights/`).*
+4. **Hoàn tác 100% về nguyên trạng xuất xưởng:**
+   ```bash
+   ./scripts/boox-optimize.sh restore
+   ```
+
+## Kiểm chứng sau khi chạy (`Verification Gate`)
+
+- Kiểm tra `dumpsys meminfo`: xác nhận `com.onyx.kreader` và `com.android.vending` không còn chiếm RAM nền, `org.koreader.launcher` hoạt động ổn định (~80–90 MB PSS).
+- Mở thử sách từ `Thư viện` chính bằng KOReader để xác nhận: chạm giữa màn hình mở thanh cỡ chữ không bị `BOOX EinkWise` che, chạm giữ 1 từ hiện nghĩa `TuDien-Anh-Viet` offline, kéo bôi đen cả câu tự động dịch sang Tiếng Việt cả khi bật và tắt Wi-Fi.

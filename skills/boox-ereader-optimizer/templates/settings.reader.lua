@@ -1,0 +1,36 @@
+-- KOReader E-Ink 6-inch 300 PPI Vietnamese Reading & 1-Touch Translation Preset
+return {
+    ["auto_save_settings_interval_minutes"] = 15,
+    ["config_panel_index"] = 4,
+    ["copt_b_page_margin"] = 18,
+    ["copt_font_gamma"] = 25,
+    ["copt_font_hinting"] = 2,
+    ["copt_font_kerning"] = 3,
+    ["copt_font_size"] = 23,
+    ["copt_h_page_margins"] = {
+        [1] = 20,
+        [2] = 20,
+    },
+    ["copt_line_spacing"] = 125,
+    ["copt_status_line"] = 1,
+    ["copt_sync_t_b_page_margins"] = 0,
+    ["copt_t_page_margin"] = 18,
+    ["copt_view_mode"] = 0,
+    ["cre_font"] = "Noto Serif",
+    ["default_highlight_action"] = "translate",
+    ["dict_font_size"] = 20,
+    ["exporter"] = {
+        ["clipping_dir"] = "/storage/emulated/0/Books/Highlights",
+        ["markdown"] = {
+            ["enabled"] = true,
+        },
+    },
+    ["full_refresh_count"] = 12,
+    ["home_dir"] = "/storage/emulated/0/Books",
+    ["language"] = "vi",
+    ["lastdir"] = "/storage/emulated/0/Books",
+    ["quickstart_shown_version"] = 202607010000,
+    ["start_with"] = "filemanager",
+    ["translator_from_auto_detect"] = true,
+    ["translator_to_language"] = "vi",
+}

@@ -8,12 +8,18 @@
 *.kepub
 *.docx
 
-# Databases, backups, temp files
+# Databases, backups, temp files, device packages
 *.db
 *.sqlite
 *.sqlite3
 *.bak
 *.tmp
+*.apk
+*.zip
+*.7z
+*.dz
+*.idx
+*.ifo
 
 # Secrets & environment
 .env

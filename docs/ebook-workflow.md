@@ -8,7 +8,7 @@
 
 ```bash
 CALIBRE_PY="/Applications/calibre.app/Contents/MacOS/calibre-debug"
-KIT="/Users/quanglaam/ebook-vn-studio/kit"
+KIT="./kit"
 
 # 1. Kiểm tra & vá lại Calibre / Plugin (sau khi update plugin)
 "$CALIBRE_PY" -e "$KIT/doctor_and_patch.py" -- --check --json
@@ -27,7 +27,7 @@ KIT="/Users/quanglaam/ebook-vn-studio/kit"
 # 4. Xuất lại bản Chỉ Tiếng Việt hoặc Song Ngữ từ Cache (0đ API)
 "$CALIBRE_PY" -e "$KIT/rebuild_from_cache.py" -- \
   --input "/duong/dan/sach-goc.epub" \
-  --output "/Users/quanglaam/Downloads/sach-tieng-viet.epub" \
+  --output "~/Downloads/sach-tieng-viet.epub" \
   --mode only --json
 
 # 5. Kiểm định chất lượng 9 cổng
