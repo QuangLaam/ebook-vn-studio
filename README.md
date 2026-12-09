@@ -49,18 +49,20 @@ cd ebook-vn-studio
 
 ---
 
-## 🚪 Lối vào 2: Dịch & Chế bản EPUB Tiếng Việt chuẩn Design 101 trên Calibre (`v2.0`)
+## 🚪 Lối vào 2: Dịch & Chế bản EPUB Tiếng Việt chuẩn Design 101 trên Calibre (`v2.1`)
 
 Dành cho người muốn tự dịch sách tiếng Anh bằng **Calibre + Ebook Translator** và hậu kỳ ra file `.epub` chất lượng sách xuất bản cho **Apple Books (iPad)** và **Máy đọc sách E-Ink**.
 
 ### Thành phần chính trong `kit/` *(100% chạy offline qua `calibre-debug`)*
 * `security.py` — Chống Zip-Slip, chống XXE, quét bỏ `<script>` / `<iframe>` / `on*=` / tracker.
-* `doctor_and_patch.py` — Kiểm tra và tự vá lại `Ebook Translator.zip` + cài đặt gốc Calibre (giữ nguyên `api_keys`).
+* `doctor_and_patch.py` — Kiểm tra và tự vá lại `Ebook Translator.zip` + cài đặt gốc Calibre (giữ nguyên `api_keys` và `[BOOK CONTEXT]`).
+* `book_profile.py` — **Cổng tiền dịch Book Voice & Pronoun Card:** quét toàn sách offline (thể loại, ngôi xưng, hội thoại) và sinh thẻ `[BOOK CONTEXT]` 4 dòng khóa giọng văn & xưng hô toàn cục cho các chunk song song.
+* `extract_glossary.py` & `assets/domain_glossary_vi.txt` — **Cổng tiền dịch Glossary-First bắt buộc:** tự động khớp thuật ngữ chuyên ngành Anh–Việt gọn sạch (không lặp ngoặc đơn, xếp dài trước–ngắn sau an toàn `str.replace()`) và xuất ra `glossary.txt` của Calibre trước khi dịch.
+* `audit_exceptions.py` — **Exception-Only Bilingual Audit:** rà soát offline theo rủi ro (`P0_CRITICAL` / `P1_HIGH` / `P2_POLISH`) khoanh đúng chương nghi tóm tắt, rớt số liệu, lặp ngoặc tiếng Anh, ổ *translationese* và trôi biến thể thuật ngữ.
 * `rebuild_from_cache.py` — Xuất bản Chỉ Tiếng Việt hoặc Song ngữ từ SQLite cache (0đ API).
 * `heal_images.py` — Phát hiện nét mực & ghép ảnh minh họa bị cắt lát + CSS chống tràn.
 * `polish_typography.py` — Dàn trang **Design 101** (`fiction` / `nonfiction`), tỷ lệ chữ `1.25`, Gestalt Proximity, chuẩn Unicode NFC, gắn `\u00A0`, xóa màu cứng đen/trắng cho Dark/Sepia Mode.
 * `fix_toc.py` — Kiểm tra và sửa Mục Lục (`toc.ncx` + EPUB3 nav + link nội bộ).
-* `extract_glossary.py` — Gợi ý danh sách thuật ngữ / tên riêng trước khi dịch.
 * `compare_books.py` — Đối chiếu 1-1 Sách gốc (`.epub`/`.pdf`) ↔ Sách dịch theo 4 chiều (Mục lục, Mạch văn, Đánh số/Số liệu, Dấu câu/Hộp thoại).
 * `epub_gate.py` & `pipeline.py` — Chạy toàn trình và chấm điểm **9 cổng chất lượng**.
 

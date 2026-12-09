@@ -14,6 +14,7 @@ if REPO_ROOT not in sys.path:
 PLUGIN_ZIP = os.path.expanduser("~/Library/Preferences/calibre/plugins/Ebook Translator.zip")
 PLUGIN_CFG = os.path.expanduser("~/Library/Preferences/calibre/plugins/ebook_translator.json")
 PLUGIN_BACKUP_DIR = os.path.expanduser("~/Library/Preferences/calibre/plugins/ebook-translator")
+DEFAULT_GLOSSARY_PATH = os.path.join(PLUGIN_BACKUP_DIR, "glossary.txt")
 PATCHED_ELEMENT_ASSET = os.path.join(REPO_ROOT, "kit", "assets", "patched_element.py")
 
 REQUIRED_ELEMENT_MARKERS = (
@@ -25,24 +26,44 @@ REQUIRED_ELEMENT_MARKERS = (
     "'dd', 'dl', 'dt', 'li', 'menu'",
 )
 
-RECOMMENDED_PROMPT = (
+BOOK_CONTEXT_START = "[BOOK CONTEXT]"
+BOOK_CONTEXT_END = "[/BOOK CONTEXT]"
+
+BASE_RECOMMENDED_PROMPT = (
     "You are a master book translator specializing in literary fiction and non-fiction. "
     "Translate the given content from <slang> into natural, publication-grade <tlang>. Rules:\n"
-    "1. Genre-adaptive Vietnamese style: For literary prose and dialogue, use fluent, rhythmic Vietnamese "
-    "and natural spoken phrasing; avoid stiff word-for-word translationese (e.g., overusing \"một sự\", "
-    "\"việc mà\", \"của anh ấy/cô ấy\"). For non-fiction, use clear, accurate, idiomatic terminology.\n"
-    "2. Consistent pronouns (xưng hô): Infer character gender, age, intimacy, and hierarchy from surrounding "
-    "context and keep pronouns consistent throughout the passage.\n"
-    "3. Fidelity: Translate every sentence completely without summarizing or omitting details. "
-    "Preserve URLs/addresses as is.\n"
+    "1. Natural Vietnamese fluency & voice: Preserve the author's voice, tone, and rhythm. "
+    "Inside the same paragraph, feel free to reorder clauses or split/merge sentences so the Vietnamese "
+    "reads naturally rather than stiff word-for-word English syntax.\n"
+    "2. Global pronoun & tone consistency: Follow the [BOOK CONTEXT] block if provided; otherwise infer "
+    "narrator/reader or character age, intimacy, and hierarchy from context and keep xưng hô consistent.\n"
+    "3. Fidelity & zero omission: Translate every sentence, fact, number, and nuance completely without "
+    "summarizing, omitting, or softening the author's intent. Preserve URLs and addresses as is.\n"
     "4. Placeholders & structure: Keep every placeholder (such as {{id_0}}, {{id_1}}, {{id_000000}}) "
     "and line breaks in their exact positions—never delete, merge, or alter them. Output ONLY the "
     "translation, with no explanations, notes, or markdown wrappers.\n"
     "5. Strict 1-to-1 paragraph count (CRITICAL): Input paragraphs are separated by blank lines (\\n\\n). "
     "Output the EXACT same number of \\n\\n-separated paragraphs in 1-to-1 order—even if a sentence is split "
     "mid-way across two paragraphs, translate each part in its own paragraph and NEVER merge two "
-    "\\n\\n-separated paragraphs into one."
+    "\\n\\n-separated paragraphs into one.\n"
+    "6. Terminology & wordplay fidelity: Never translate established academic, logic, or technical idioms "
+    "word-for-word. Keep domain terminology consistent; add the original English term in parentheses only "
+    "when helpful on first mention—never repeat it mechanically on every occurrence. For English wordplay, "
+    "riddles, or captions referencing English text inside images, keep the original English phrase in "
+    "parentheses alongside its natural Vietnamese meaning."
 )
+
+RECOMMENDED_PROMPT = BASE_RECOMMENDED_PROMPT
+
+
+def build_recommended_prompt(book_context: str | None = None) -> str:
+    """Build the distilled DeepSeek prompt, optionally anchoring a compact [BOOK CONTEXT] card."""
+    if not book_context or not book_context.strip():
+        return BASE_RECOMMENDED_PROMPT
+    card = book_context.strip()
+    if BOOK_CONTEXT_START not in card:
+        card = f"{BOOK_CONTEXT_START}\n{card}\n{BOOK_CONTEXT_END}"
+    return f"{BASE_RECOMMENDED_PROMPT}\n\n{card}"
 
 RECOMMENDED_EXTRA_CSS = (
     "body { line-height: 1.65; }\n"
@@ -109,6 +130,19 @@ def apply_plugin_zip_patch() -> dict:
     return {"patched": True, "backup": bak_path}
 
 
+def _count_glossary_entries(path: str | None) -> int:
+    if not path or not os.path.exists(path):
+        return 0
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            raw = f.read().strip().lstrip("\ufeff")
+    except Exception:
+        return 0
+    if not raw:
+        return 0
+    return len([b for b in raw.split("\n\n") if b.strip()])
+
+
 def check_plugin_config() -> dict:
     if not os.path.exists(PLUGIN_CFG):
         return {"ok": False, "error": f"Missing config: {PLUGIN_CFG}"}
@@ -129,6 +163,18 @@ def check_plugin_config() -> dict:
         issues.append("request_timeout < 120")
     if "<slang>" not in prompt or "<tlang>" not in prompt:
         issues.append("prompt missing <slang> or <tlang>")
+    if "Terminology & wordplay fidelity" not in prompt:
+        issues.append("prompt missing Rule 6 (Terminology & wordplay fidelity)")
+    if "split/merge sentences" not in prompt:
+        issues.append("prompt missing v2.1 sentence-level flexibility rule (Rule 1)")
+    has_book_context = BOOK_CONTEXT_START in prompt and BOOK_CONTEXT_END in prompt
+    glossary_enabled = bool(cfg.get("glossary_enabled"))
+    glossary_path = cfg.get("glossary_path") or DEFAULT_GLOSSARY_PATH
+    glossary_entries = _count_glossary_entries(glossary_path)
+    if not glossary_enabled:
+        issues.append("glossary_enabled != True")
+    if glossary_entries == 0:
+        issues.append(f"glossary file empty or missing ({glossary_path}); run extract_glossary.py first")
     has_api_key = bool([k for k in (ds.get("api_keys") or []) if str(k).strip()])
     return {
         "ok": len(issues) == 0,
@@ -137,13 +183,17 @@ def check_plugin_config() -> dict:
         "merge_enabled": cfg.get("merge_enabled"),
         "merge_length": cfg.get("merge_length"),
         "translation_position": cfg.get("translation_position"),
+        "glossary_enabled": glossary_enabled,
+        "glossary_path": glossary_path,
+        "glossary_entries": glossary_entries,
+        "has_book_context": has_book_context,
         "temperature": ds.get("temperature"),
         "request_timeout": ds.get("request_timeout"),
         "has_api_key": has_api_key,
     }
 
 
-def apply_plugin_config_patch() -> dict:
+def apply_plugin_config_patch(book_context: str | None = None, preserve_book_context: bool = True) -> dict:
     with open(PLUGIN_CFG, "r", encoding="utf-8") as f:
         cfg = json.load(f)
     shutil.copy2(PLUGIN_CFG, PLUGIN_CFG + ".bak")
@@ -151,8 +201,21 @@ def apply_plugin_config_patch() -> dict:
     cfg["translate_engine"] = "DeepSeek"
     cfg["merge_enabled"] = True
     cfg["merge_length"] = 3000
+    cfg["glossary_enabled"] = True
+    cfg["glossary_path"] = cfg.get("glossary_path") or DEFAULT_GLOSSARY_PATH
+    os.makedirs(os.path.dirname(cfg["glossary_path"]), exist_ok=True)
+    if not os.path.exists(cfg["glossary_path"]):
+        with open(cfg["glossary_path"], "w", encoding="utf-8") as gf:
+            gf.write("")
     ep = cfg.setdefault("engine_preferences", {})
     ds = ep.setdefault("DeepSeek", {})
+    existing_prompt = ds.get("prompt") or ""
+    effective_context = book_context
+    if effective_context is None and preserve_book_context:
+        if BOOK_CONTEXT_START in existing_prompt and BOOK_CONTEXT_END in existing_prompt:
+            s_idx = existing_prompt.index(BOOK_CONTEXT_START)
+            e_idx = existing_prompt.index(BOOK_CONTEXT_END) + len(BOOK_CONTEXT_END)
+            effective_context = existing_prompt[s_idx:e_idx]
     # Never alter or expose api_keys
     ds.setdefault("model", "deepseek-chat")
     ds["sampling"] = "temperature"
@@ -165,10 +228,10 @@ def apply_plugin_config_patch() -> dict:
     ds["request_timeout"] = 120.0
     ds["max_error_count"] = 10
     ds["target_lang"] = "Vietnamese"
-    ds["prompt"] = RECOMMENDED_PROMPT
+    ds["prompt"] = build_recommended_prompt(effective_context)
     with open(PLUGIN_CFG, "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False, indent=2)
-    return {"config_updated": True}
+    return {"config_updated": True, "has_book_context": bool(effective_context)}
 
 
 def check_calibre_common_options() -> dict:
