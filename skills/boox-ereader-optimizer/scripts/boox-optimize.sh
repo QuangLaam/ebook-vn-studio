@@ -58,6 +58,7 @@ Commands:
   audit       Chụp X-quang RAM/ZRAM/CPU chỉ đọc & sao lưu cấu hình gốc vào workspace/boox-backups/
   apply       Tối ưu RAM, dừng NeoReader, cài KOReader + Từ điển Anh-Việt 235k + Dịch Offline + Đồng bộ Thư viện
   highlights  Trích xuất toàn bộ Highlight & Ghi chú từ các sách trên KOReader ra file Markdown (.md)
+  push-book   Chép file sách (.epub/.pdf) lên Boox, tự xóa đúng cr3cache cũ (giữ nguyên .sdr tiến độ/highlight) & xác thực MD5
   restore     Khôi phục 100% các gói đã đóng băng và quyền chạy nền về mặc định
 
 Options for 'apply':
@@ -297,12 +298,61 @@ run_restore() {
   echo "Hoàn tất khôi phục trạng thái gốc!"
 }
 
+run_push_book() {
+  ensure_adb
+  local local_file="${1:-}"
+  if [[ -z "$local_file" || ! -f "$local_file" ]]; then
+    echo "LỖI: Cần truyền đường dẫn file sách hợp lệ. Ví dụ: ${SCRIPT_NAME} push-book \"/duong/dan/sach.epub\""
+    exit 1
+  fi
+  shift || true
+  local dest_name
+  dest_name="$(basename "$local_file")"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dest-name) dest_name="${2:-$dest_name}"; shift 2 ;;
+      *) echo "Cảnh báo: Bỏ qua tham số không xác định $1"; shift ;;
+    esac
+  done
+
+  local ext="${dest_name##*.}"
+  local stem="${dest_name%.*}"
+  # KOReader cr3cache uses sanitized first chars + .ext.<hash>.cr3; require >= 6 chars to avoid broad globs
+  local cr3_prefix
+  cr3_prefix="$(printf '%s' "$stem" | sed -E 's/[^A-Za-z0-9._-]+/_/g' | cut -c1-12)"
+
+  echo "=== Đang dừng KOReader & dọn đúng cr3cache cũ (giữ nguyên .sdr tiến độ & highlight) ==="
+  adb shell "am force-stop org.koreader.launcher.fdroid 2>/dev/null || true; am force-stop org.koreader.launcher 2>/dev/null || true"
+  if [[ "${#cr3_prefix}" -ge 6 ]]; then
+    adb shell "find /sdcard/koreader/cache/cr3cache -maxdepth 1 -type f -name '${cr3_prefix}*.${ext}.*.cr3' -delete 2>/dev/null || true"
+  fi
+
+  local remote_path="/sdcard/Books/${dest_name}"
+  echo "=== Đang chép sách lên Boox: ${remote_path} ==="
+  adb push "$local_file" "$remote_path"
+
+  local local_md5 remote_md5
+  if command -v md5 >/dev/null 2>&1; then
+    local_md5="$(md5 -q "$local_file")"
+  else
+    local_md5="$(md5sum "$local_file" | awk '{print $1}')"
+  fi
+  remote_md5="$(adb shell "md5sum \"${remote_path}\"" | awk '{print $1}' | tr -d '\r')"
+
+  if [[ -z "$remote_md5" || "$local_md5" != "$remote_md5" ]]; then
+    echo "LỖI: MD5 không khớp (local=${local_md5}, boox=${remote_md5})!"
+    exit 1
+  fi
+  echo "OK: Đã chép thành công & xác thực MD5 (${local_md5}) -> ${remote_path}"
+}
+
 cmd="${1:-}"
 shift || true
 case "$cmd" in
   audit)      run_audit ;;
   apply)      run_apply "$@" ;;
   highlights) run_highlights "$@" ;;
+  push-book)  run_push_book "$@" ;;
   restore)    run_restore ;;
   -h|--help|"") usage ;;
   *) echo "Lệnh không hợp lệ: $cmd"; usage; exit 1 ;;
