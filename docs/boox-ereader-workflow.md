@@ -67,9 +67,9 @@ Rồi chỉ cần cắm cáp và nhắn cho Agent: *"Tối ưu máy đọc sách
 ## 📖 Mẹo đọc, dịch & rút Highlight hằng ngày
 
 * **Chỉnh cỡ chữ không bị `BOOX EinkWise` che:** Chạm nhẹ 1 cái **ngay giữa trang sách** để mở bảng **`AA` Cỡ chữ**, hoặc **chụm/banh 2 ngón tay** trực tiếp trên trang chữ.
-* **Tra 1 từ đơn (100% Offline):** Chạm giữ 1 từ → hiện ngay nghĩa **Từ điển Anh–Việt 235.561 từ** kèm phiên âm và ví dụ.
-* **Dịch cả câu / đoạn văn (Không giới hạn 500 từ):** Kéo bôi đen từ **2 từ trở lên rồi thả tay** → có Wi-Fi thì hiện hộp dịch nội bộ KOReader; tắt Wi-Fi thì plugin `offlinetranslate.koplugin` tự bật thẻ nổi **Google Dịch Offline** ngay trên trang sách!
-* **Tô sáng (Highlight) kèm bản dịch:** Kéo bôi đen đoạn văn rồi giữ yên ngón tay ở từ cuối ~1 giây để hiện menu **Tô sáng / Thêm ghi chú**; hoặc bấm **Lưu bản dịch chính vào ghi chú** ngay dưới hộp dịch.
+* **Tô sáng (Highlight) nhanh 1 chạm:** Kéo bôi đen từ **2 từ trở lên rồi thả tay** → lưu Highlight ngay lập tức (không bật nhầm hộp dịch, không giật lag). Nếu muốn bật menu chọn ngay trước khi lưu, giữ yên ngón tay ở từ cuối ~1.5 giây.
+* **Dịch cả câu / đoạn văn & Ghi chú (Không giới hạn 500 từ):** Chạm nhẹ vào đoạn đã Highlight → hộp thoại tự bật **né lên/xuống khỏi đoạn chữ** (`gesture`) → bấm **Dịch** (hoặc **Ghi chú** / **Xóa**). Có Wi-Fi sẽ hiện hộp dịch nội bộ KOReader (kèm nút **Lưu bản dịch chính vào ghi chú**); tắt Wi-Fi thì plugin `offlinetranslate.koplugin` tự đóng sạch hộp thoại KOReader rồi mở thẻ nổi **Google Dịch Offline** không bị chồng đè.
+* **Tra 1 từ đơn (100% Offline, không nhảy nhầm khi đọc sách Tiếng Việt):** Chạm giữ 1 từ rồi thả → hiện menu gọn ngay cạnh từ để chọn **Từ điển** (Anh–Việt 235.561 từ offline) / **Dịch** / **Đánh dấu**.
 * **Rút toàn bộ Highlight ra file Markdown (`.md`) trên máy tính:**
   ```bash
   ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh highlights

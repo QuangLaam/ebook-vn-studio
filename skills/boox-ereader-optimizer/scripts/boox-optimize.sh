@@ -43,10 +43,11 @@ FREEZE_PKGS=(
 RESTRICT_BG_PKGS=(
   com.android.vending
   com.google.android.verifier
+  com.google.android.tts
+  com.onyx.appmarket
   com.coccoc.trinhduyet
   org.chromium.chrome
   com.amazon.kindle
-  com.google.android.apps.translate
 )
 
 usage() {
@@ -184,7 +185,7 @@ run_apply() {
   for pkg in "${FREEZE_PKGS[@]}"; do
     adb shell "pm disable-user --user 0 $pkg >/dev/null 2>&1 || true"
   done
-  adb shell "pm enable com.google.android.apps.translate >/dev/null 2>&1 || true"
+  adb shell "pm enable com.google.android.apps.translate >/dev/null 2>&1 || true; appops set com.google.android.apps.translate RUN_IN_BACKGROUND allow 2>/dev/null || true; appops set com.google.android.apps.translate RUN_ANY_IN_BACKGROUND allow 2>/dev/null || true; am set-standby-bucket com.google.android.apps.translate active 2>/dev/null || true"
 
   if [[ "$disable_gms" == "1" ]]; then
     echo "  -> Đang đóng băng thêm Google Play Services & CH Play (--disable-gms)..."
