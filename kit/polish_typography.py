@@ -37,7 +37,7 @@ EDITORIAL_MARKER_V1 = "/* Editorial Vietnamese Ebook Typography */"
 
 HARDCODED_FG_BLACK = frozenset({"#000", "#000000", "#111", "#111111", "#222", "#222222", "black", "rgb(0,0,0)", "rgb(0, 0, 0)"})
 HARDCODED_BG_WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)", "rgb(255, 255, 255)"})
-COLOR_CLEAN_TAGS = frozenset({"body", "div", "p", "span", "li", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th"})
+COLOR_CLEAN_TAGS = frozenset({"body", "div", "p", "span", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th"})
 SKIP_MICRO_TAGS = frozenset({"script", "style", "pre", "code", "svg"})
 
 
@@ -171,14 +171,17 @@ h4, h5, h6 {{
 blockquote {{
   font-size: 0.95em;
   line-height: 1.60;
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
   margin: 1.1em 1.2em;
   padding: 0.1em 0 0.1em 0.9em;
   border-left: 2px solid currentColor;
   opacity: 0.92;
 }}
 figcaption, p.caption {{
-  font-size: 0.86em;
-  line-height: 1.45;
+  font-size: 0.86em !important;
+  line-height: 1.45 !important;
   opacity: 0.82;
   margin: 0.35em 0 0.9em 0 !important;
   text-align: center;
@@ -226,6 +229,8 @@ th, td {{
   border: 1px solid rgba(127, 127, 127, 0.28);
   padding: 0.4em 0.55em;
   text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
 }}
 p.callout-box {{
   display: block;
@@ -235,6 +240,9 @@ p.callout-box {{
   background-color: rgba(127, 127, 127, 0.08);
   border-radius: 4px;
   line-height: 1.62;
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
 }}
 p.glossary-item {{
   display: block;
@@ -290,6 +298,19 @@ nav ol li.toc-subsec, li.toc-subsec, li.toc-head-2 {{
   line-height: 1.36;
   opacity: 0.74;
 }}
+blockquote, blockquote p, th, td, td p, th p, p.callout-box {{
+  text-align: left !important;
+  hyphens: none !important;
+  -webkit-hyphens: none !important;
+}}
+body p u, body li u, body blockquote u {{
+  text-decoration: none !important;
+  font-style: italic;
+}}
+body p:not(.heading_s4a), body li, body blockquote {{
+  text-transform: none;
+  letter-spacing: normal;
+}}
 {EDITORIAL_END_MARKER_V2}
 """
 
@@ -326,6 +347,12 @@ def _polish_vi_text_segment(s: str) -> tuple[str, int, int]:
     orig = s
     norm = unicodedata.normalize("NFC", s)
     after_punct = re.sub(r"(?<=[\wÀ-ỹ”\)])[ \t]+([,;?!])", r"\1", norm)
+    after_punct = re.sub(r"([.?!…])[ \t]{2,}", r"\1 ", after_punct)
+    after_punct = re.sub(
+        r"(?<![-/])\b((?:1[89]|20)\d{2})-((?:1[89]|20)\d{2})\b(?![-/])",
+        "\\1\u2013\\2",
+        after_punct,
+    )
     punct_fixed = 1 if after_punct != norm else 0
 
     after_label_nbsp = re.sub(
@@ -399,11 +426,16 @@ def clean_hardcoded_theme_colors(root) -> int:
     for el in root.iter():
         if not isinstance(el.tag, str):
             continue
-        if localname(el).lower() not in COLOR_CLEAN_TAGS:
+        tag_l = localname(el).lower()
+        if tag_l not in COLOR_CLEAN_TAGS:
             continue
         style = el.get("style")
         if not style:
             continue
+        is_prose_trap_target = (
+            tag_l in ("p", "li", "blockquote")
+            and "heading_s4a" not in (el.get("class") or "")
+        )
         kept = []
         changed = False
         for decl in style.split(";"):
@@ -419,6 +451,16 @@ def clean_hardcoded_theme_colors(root) -> int:
             if p_l in ("background", "background-color") and v_l in HARDCODED_BG_WHITE:
                 changed = True
                 continue
+            if is_prose_trap_target:
+                if p_l == "text-transform" and v_l == "uppercase":
+                    changed = True
+                    continue
+                if p_l == "letter-spacing" and v_l.startswith("-"):
+                    changed = True
+                    continue
+                if p_l in ("transform", "-webkit-transform") and "skewx(" in v_l:
+                    changed = True
+                    continue
             kept.append(part)
         if changed:
             cleaned += 1
@@ -442,7 +484,17 @@ def clean_css_hardcoded_colors(css_text: str) -> tuple[str, int]:
         "",
         out,
     )
-    return out2, (1 if out2 != css_text else 0)
+    out3 = re.sub(
+        r"(?i)(?:-webkit-)?transform\s*:\s*[^;{}]*skewX\([^)]*\)[^;{}]*;?",
+        "",
+        out2,
+    )
+    out4 = re.sub(
+        r"(?i)\bletter-spacing\s*:\s*-\d+(?:\.\d+)?(?:px|em|rem|pt)(?:\s*!important)?\s*;?",
+        "",
+        out3,
+    )
+    return out4, (1 if out4 != css_text else 0)
 
 
 def strip_old_editorial_css(css_text: str) -> str:

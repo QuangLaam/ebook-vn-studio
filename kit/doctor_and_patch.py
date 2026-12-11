@@ -21,6 +21,7 @@ REQUIRED_ELEMENT_MARKERS = (
     "def _dp_align",
     "def _preserve_descendant_ids",
     "def remove_merged_original",
+    "def _polish_vi_inline_markup",
     r"[^\W\d_]",
     "self.original_color",
     "'dd', 'dl', 'dt', 'li', 'menu'",
@@ -50,7 +51,10 @@ BASE_RECOMMENDED_PROMPT = (
     "word-for-word. Keep domain terminology consistent; add the original English term in parentheses only "
     "when helpful on first mention—never repeat it mechanically on every occurrence. For English wordplay, "
     "riddles, or captions referencing English text inside images, keep the original English phrase in "
-    "parentheses alongside its natural Vietnamese meaning."
+    "parentheses alongside its natural Vietnamese meaning.\n"
+    "7. Editorial punctuation & emphasis: Use em-dash (—) for clause breaks or dialogue, "
+    "unspaced en-dash (–) for numeric or year ranges (e.g., 1990–2000), and single spaces after sentence punctuation. "
+    "Never write whole phrases in ALL CAPS or underline for emphasis—use natural wording or italics."
 )
 
 RECOMMENDED_PROMPT = BASE_RECOMMENDED_PROMPT
@@ -66,7 +70,7 @@ def build_recommended_prompt(book_context: str | None = None) -> str:
     return f"{BASE_RECOMMENDED_PROMPT}\n\n{card}"
 
 RECOMMENDED_EXTRA_CSS = (
-    "body { line-height: 1.65; }\n"
+    "body { line-height: 1.65; widows: 2; orphans: 2; }\n"
     "img, svg {\n"
     "  max-width: 100% !important;\n"
     "  max-height: 82vh !important;\n"
@@ -76,7 +80,15 @@ RECOMMENDED_EXTRA_CSS = (
     "  page-break-inside: avoid !important;\n"
     "  break-inside: avoid !important;\n"
     "}\n"
-    "h1, h2, h3 { page-break-after: avoid; break-after: avoid; }"
+    "h1, h2, h3 { page-break-after: avoid; break-after: avoid; }\n"
+    "blockquote, blockquote p, th, td, p.callout-box {\n"
+    "  text-align: left !important;\n"
+    "  hyphens: none !important;\n"
+    "  -webkit-hyphens: none !important;\n"
+    "}\n"
+    "figcaption, p.caption { font-size: 0.86em !important; line-height: 1.45 !important; }\n"
+    "body p u, body li u, body blockquote u { text-decoration: none !important; font-style: italic; }\n"
+    "body p:not(.heading_s4a), body li, body blockquote { text-transform: none; letter-spacing: normal; }"
 )
 
 
@@ -167,6 +179,8 @@ def check_plugin_config() -> dict:
         issues.append("prompt missing Rule 6 (Terminology & wordplay fidelity)")
     if "split/merge sentences" not in prompt:
         issues.append("prompt missing v2.1 sentence-level flexibility rule (Rule 1)")
+    if "Editorial punctuation & emphasis" not in prompt:
+        issues.append("prompt missing Rule 7 (Editorial punctuation & emphasis)")
     has_book_context = BOOK_CONTEXT_START in prompt and BOOK_CONTEXT_END in prompt
     glossary_enabled = bool(cfg.get("glossary_enabled"))
     glossary_path = cfg.get("glossary_path") or DEFAULT_GLOSSARY_PATH
@@ -252,8 +266,11 @@ def check_calibre_common_options() -> dict:
         issues.append(f"minimum_line_height={lf.get('minimum_line_height')} < 150")
     if not lf.get("insert_blank_line"):
         issues.append("insert_blank_line is False")
-    if "max-width: 100%" not in (lf.get("extra_css") or ""):
+    extra_css = lf.get("extra_css") or ""
+    if "max-width: 100%" not in extra_css:
         issues.append("extra_css missing max-width: 100%")
+    if "hyphens: none" not in extra_css or "font-style: italic" not in extra_css:
+        issues.append("extra_css missing Design 101 anti-river / emphasis rules")
     return {
         "ok": len(issues) == 0,
         "issues": issues,

@@ -90,3 +90,24 @@ img, svg {
   page-break-inside: avoid !important;
   break-inside: avoid !important;
 }
+
+blockquote, blockquote p, th, td, td p, th p, p.callout-box {
+  text-align: left !important;
+  hyphens: none !important;
+  -webkit-hyphens: none !important;
+}
+
+figcaption, p.caption {
+  font-size: 0.86em !important;
+  line-height: 1.45 !important;
+}
+
+body p u, body li u, body blockquote u {
+  text-decoration: none !important;
+  font-style: italic;
+}
+
+body p:not(.heading_s4a), body li, body blockquote {
+  text-transform: none;
+  letter-spacing: normal;
+}

@@ -45,6 +45,25 @@ def _has_hardcoded_bw_style(style: str) -> bool:
     return False
 
 
+def _has_editorial_inline_trap(tag: str, cls: str, style: str) -> bool:
+    if tag not in ("p", "li", "blockquote") or "heading_s4a" in cls:
+        return False
+    for decl in style.split(";"):
+        part = decl.strip()
+        if ":" not in part:
+            continue
+        prop, val = part.split(":", 1)
+        p_l = prop.strip().lower()
+        v_l = re.sub(r"\s*!important\s*$", "", val.strip().lower())
+        if p_l == "text-transform" and v_l == "uppercase":
+            return True
+        if p_l == "letter-spacing" and v_l.startswith("-"):
+            return True
+        if p_l in ("transform", "-webkit-transform") and "skewx(" in v_l:
+            return True
+    return False
+
+
 def run_epub_gate(
     epub_path: str,
     mode: str = "only",
@@ -67,6 +86,7 @@ def run_epub_gate(
     has_editorial_css = False
     has_page_margins = False
     hardcoded_bw_inline_styles = 0
+    editorial_inline_traps = 0
     non_nfc_paras = 0
     detached_punct_paras = 0
     flattened_lists = 0
@@ -121,6 +141,8 @@ def run_epub_gate(
                         st = el.get("style") or ""
                         if st and _has_hardcoded_bw_style(st):
                             hardcoded_bw_inline_styles += 1
+                        if st and _has_editorial_inline_trap(tag, el.get("class") or "", st):
+                            editorial_inline_traps += 1
 
                     for attr_name, attr_val in el.attrib.items():
                         al = attr_name.lower()
@@ -192,10 +214,18 @@ def run_epub_gate(
             "broken_html_links": toc_report["broken_html_links"][:5],
         },
         "design_101_layout": {
-            "ok": has_editorial_css and hardcoded_bw_inline_styles == 0 and non_nfc_paras == 0 and detached_ratio_ok and flattened_lists == 0,
+            "ok": (
+                has_editorial_css
+                and hardcoded_bw_inline_styles == 0
+                and editorial_inline_traps == 0
+                and non_nfc_paras == 0
+                and detached_ratio_ok
+                and flattened_lists == 0
+            ),
             "has_editorial_css": has_editorial_css,
             "has_page_margins": has_page_margins,
             "hardcoded_bw_inline_styles": hardcoded_bw_inline_styles,
+            "editorial_inline_traps": editorial_inline_traps,
             "non_nfc_paras": non_nfc_paras,
             "detached_punct_paras": detached_punct_paras,
             "flattened_lists": flattened_lists,

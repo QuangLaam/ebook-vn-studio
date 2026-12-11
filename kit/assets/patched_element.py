@@ -1,6 +1,7 @@
 import re
 import json
 import copy
+import unicodedata
 from typing import Any
 
 from lxml import etree  # type: ignore
@@ -197,6 +198,25 @@ class TocElement(Element):
                          else items)
 
 
+def _polish_vi_inline_markup(markup: str) -> str:
+    """Normalize text nodes inside inline XML markup to NFC and fix Vietnamese punctuation/dashes."""
+    tokens = re.split(r'(<[^>]+>)', markup)
+    for idx in range(0, len(tokens), 2):
+        tok = tokens[idx]
+        if not tok:
+            continue
+        tok = unicodedata.normalize('NFC', tok)
+        tok = re.sub(r'(?<=[\wÀ-ỹ”\)])[ \t]+([,;?!])', r'\1', tok)
+        tok = re.sub(r'([.?!…])[ \t]{2,}', r'\1 ', tok)
+        tok = re.sub(
+            r'(?<![-/])\b((?:1[89]|20)\d{2})-((?:1[89]|20)\d{2})\b(?![-/])',
+            '\\1\u2013\\2',
+            tok,
+        )
+        tokens[idx] = tok
+    return ''.join(tokens)
+
+
 class PageElement(Element):
     def get_name(self):
         return get_name(self.element)
@@ -256,7 +276,8 @@ class PageElement(Element):
         # Heal single-letter drop-cap <br/> splits at paragraph start.
         translation = re.sub(r'^([A-ZÀ-ỸĐ])<br/>([a-zà-ỹđ])', r'\1\2', translation)
         # Condense consecutive letters (excluding digits) to a maximum of four.
-        return re.sub(r'(([^\W\d_])\2{3})\2*', r'\1', translation)
+        translation = re.sub(r'(([^\W\d_])\2{3})\2*', r'\1', translation)
+        return _polish_vi_inline_markup(translation)
 
     def _create_new_element(
             self, name, content='', copy_attrs=True, excluding_attrs=[]):

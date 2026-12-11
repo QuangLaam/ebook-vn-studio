@@ -2,6 +2,18 @@
 
 Kho công cụ mã nguồn mở **2 trong 1** dành cho người đọc sách tiếng Việt và tiếng Anh, chạy cục bộ qua USB/CLI và đi kèm sẵn các **AI Agent Skills (`SKILL.md`)**. Bạn có thể sử dụng **độc lập hoàn toàn** một trong hai nhánh dưới đây:
 
+<p align="center">
+  <img src="docs/images/cover.png" alt="ebook-vn-studio — Calibre Design 101 & Onyx Boox Go 6 Studio Showcase" width="840">
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-202020?style=flat-square&labelColor=202020&color=444444" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Calibre_Plugin-Design_101_v2.1-202020?style=flat-square&labelColor=202020&color=444444" alt="Calibre Design 101">
+  <img src="https://img.shields.io/badge/Onyx_Boox-Go_6_%C2%B7_KOReader_88MB-202020?style=flat-square&labelColor=202020&color=444444" alt="Onyx Boox Go 6">
+  <img src="https://img.shields.io/badge/QA_Engine-9_Hard_Gates_%C2%B7_100%25_Offline-202020?style=flat-square&labelColor=202020&color=444444" alt="9 Hard Gates Offline">
+  <img src="https://img.shields.io/badge/Antigravity_%C2%B7_Claude_Code_%C2%B7_Codex_%C2%B7_Cursor-skill-202020?style=flat-square&labelColor=202020&color=444444" alt="Compatible agents">
+</p>
+
 ```
                          ebook-vn-studio
                                 │
