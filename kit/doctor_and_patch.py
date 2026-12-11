@@ -22,6 +22,7 @@ REQUIRED_ELEMENT_MARKERS = (
     "def _preserve_descendant_ids",
     "def remove_merged_original",
     "def _polish_vi_inline_markup",
+    "def _normalize_vi_tones_old",
     r"[^\W\d_]",
     "self.original_color",
     "'dd', 'dl', 'dt', 'li', 'menu'",
@@ -52,8 +53,9 @@ BASE_RECOMMENDED_PROMPT = (
     "when helpful on first mention—never repeat it mechanically on every occurrence. For English wordplay, "
     "riddles, or captions referencing English text inside images, keep the original English phrase in "
     "parentheses alongside its natural Vietnamese meaning.\n"
-    "7. Editorial punctuation & emphasis: Use em-dash (—) for clause breaks or dialogue, "
-    "unspaced en-dash (–) for numeric or year ranges (e.g., 1990–2000), and single spaces after sentence punctuation. "
+    "7. Editorial punctuation, tone marks & emphasis: Use em-dash (—) for clause breaks or dialogue, "
+    "unspaced en-dash (–) for numeric or year ranges (e.g., 1990–2000), single spaces after sentence punctuation, "
+    "and traditional Vietnamese tone placement (hòa, hóa, khỏe, thủy, tùy, ngụy) consistently. "
     "Never write whole phrases in ALL CAPS or underline for emphasis—use natural wording or italics."
 )
 
@@ -179,8 +181,8 @@ def check_plugin_config() -> dict:
         issues.append("prompt missing Rule 6 (Terminology & wordplay fidelity)")
     if "split/merge sentences" not in prompt:
         issues.append("prompt missing v2.1 sentence-level flexibility rule (Rule 1)")
-    if "Editorial punctuation & emphasis" not in prompt:
-        issues.append("prompt missing Rule 7 (Editorial punctuation & emphasis)")
+    if "traditional Vietnamese tone placement" not in prompt:
+        issues.append("prompt missing Rule 7 (Editorial punctuation, tone marks & emphasis)")
     has_book_context = BOOK_CONTEXT_START in prompt and BOOK_CONTEXT_END in prompt
     glossary_enabled = bool(cfg.get("glossary_enabled"))
     glossary_path = cfg.get("glossary_path") or DEFAULT_GLOSSARY_PATH

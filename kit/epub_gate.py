@@ -28,6 +28,7 @@ from kit.security import (
     sha256_file,
     validate_zip_members,
 )
+from kit.vi_linguistics import DEFAULT_TONE_STYLE, inspect_epub_embedded_fonts, inspect_tone_and_encoding
 
 
 def _has_hardcoded_bw_style(style: str) -> bool:
@@ -69,6 +70,7 @@ def run_epub_gate(
     mode: str = "only",
     source_path: str | None = None,
     require_source: bool = False,
+    tone_style: str = DEFAULT_TONE_STYLE,
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
@@ -90,6 +92,9 @@ def run_epub_gate(
     non_nfc_paras = 0
     detached_punct_paras = 0
     flattened_lists = 0
+    mojibake_paras = 0
+    non_conforming_tone_words = 0
+    css_texts = []
 
     with zipfile.ZipFile(epub_path, "r") as zf:
         validate_zip_members(zf)
@@ -104,6 +109,7 @@ def run_epub_gate(
         for name in sorted(namelist):
             if name.endswith(".css"):
                 css_txt = zf.read(name).decode("utf-8", errors="ignore")
+                css_texts.append(css_txt)
                 if "Editorial Design 101" in css_txt or "Editorial Vietnamese Ebook Typography" in css_txt:
                     has_editorial_css = True
                 if "@page" in css_txt:
@@ -184,6 +190,10 @@ def run_epub_gate(
                             non_nfc_paras += 1
                         if re.search(r"[\wÀ-ỹ][ \t]+[?!;]", no_urls):
                             detached_punct_paras += 1
+                        ling = inspect_tone_and_encoding(txt, expected_style=tone_style)
+                        if ling["mojibake_hits"] > 0:
+                            mojibake_paras += 1
+                        non_conforming_tone_words += ling["non_conforming_tone_words"]
                         br_count = len(p.findall(f".//{{{XHTML_NS}}}br"))
                         if br_count >= 4 and len(txt) >= 500:
                             mega_blobs.append({"file": name, "br_count": br_count, "len": len(txt), "preview": txt[:60]})
@@ -192,9 +202,23 @@ def run_epub_gate(
                         if len(alpha_words) >= 5:
                             en_prose_paras.append({"file": name, "preview": txt[:60]})
 
+        font_report = inspect_epub_embedded_fonts(zf)
+
+    font_face_blocks = [
+        blk.lower()
+        for css_txt in css_texts
+        for blk in re.findall(r"@font-face\s*\{[^}]*\}", css_txt, flags=re.IGNORECASE | re.DOTALL)
+    ]
+    active_incomplete_vi_fonts = 0
+    for f_info in font_report["incomplete_fonts"]:
+        bname = os.path.basename(f_info["file"]).lower()
+        if any(bname in blk for blk in font_face_blocks):
+            active_incomplete_vi_fonts += 1
+
     toc_report = inspect_and_repair_toc(epub_path, repair_broken_anchors=False)
     en_ratio_ok = (len(en_prose_paras) <= 5) or (total_paras > 0 and (len(en_prose_paras) / total_paras) < 0.01)
     detached_ratio_ok = (detached_punct_paras / max(1, vi_paras)) <= 0.02
+    tone_ratio_ok = (non_conforming_tone_words / max(1, vi_paras)) <= 0.005
 
     gates = {
         "zip_and_xml_valid": {"ok": len(xml_errors) == 0, "errors": xml_errors},
@@ -221,6 +245,9 @@ def run_epub_gate(
                 and non_nfc_paras == 0
                 and detached_ratio_ok
                 and flattened_lists == 0
+                and mojibake_paras == 0
+                and tone_ratio_ok
+                and active_incomplete_vi_fonts == 0
             ),
             "has_editorial_css": has_editorial_css,
             "has_page_margins": has_page_margins,
@@ -229,6 +256,11 @@ def run_epub_gate(
             "non_nfc_paras": non_nfc_paras,
             "detached_punct_paras": detached_punct_paras,
             "flattened_lists": flattened_lists,
+            "tone_style": tone_style,
+            "mojibake_paras": mojibake_paras,
+            "non_conforming_tone_words": non_conforming_tone_words,
+            "embedded_fonts_checked": font_report["fonts_checked"],
+            "active_incomplete_vi_fonts": active_incomplete_vi_fonts,
         },
     }
 
@@ -264,11 +296,23 @@ def main():
     parser.add_argument("--mode", choices=("only", "bilingual"), default="only", help="Expected edition mode.")
     parser.add_argument("--source", default=None, help="Optional original EPUB/PDF for 1-1 parity verification.")
     parser.add_argument("--require-source", action="store_true", help="Fail gate if --source is omitted.")
+    parser.add_argument(
+        "--tone-style",
+        choices=("old", "new"),
+        default=DEFAULT_TONE_STYLE,
+        help="Expected Vietnamese oa/oe/uy tone placement style (default: old).",
+    )
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any gate fails.")
     parser.add_argument("--json", action="store_true", help="Print JSON report.")
     args = parser.parse_args()
 
-    report = run_epub_gate(args.epub_path, mode=args.mode, source_path=args.source, require_source=args.require_source)
+    report = run_epub_gate(
+        args.epub_path,
+        mode=args.mode,
+        source_path=args.source,
+        require_source=args.require_source,
+        tone_style=args.tone_style,
+    )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:

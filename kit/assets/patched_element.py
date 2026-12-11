@@ -198,14 +198,64 @@ class TocElement(Element):
                          else items)
 
 
+_VN_CHAR = (
+    r'a-zA-ZăâđêôơưĂÂĐÊÔƠƯ'
+    r'áàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩị'
+    r'óòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ'
+    r'ÁÀẢÃẠẤẦẨẪẬẮẰẲẴẶÉÈẺẼẸẾỀỂỄỆÍÌỈĨỊ'
+    r'ÓÒỎÕỌỐỒỔỖỘỚỜỞỠỢÚÙỦŨỤỨỪỬỮỰÝỲỶỸỴ'
+)
+_TONE_NEW_RE = re.compile(rf'(?<![{_VN_CHAR}])[{_VN_CHAR}]*[oO][àáảãạèéẻẽẹÀÁẢÃẠÈÉẺẼẸ](?![{_VN_CHAR}])')
+_TONE_NEW_UY_RE = re.compile(rf'(?<![{_VN_CHAR}])[{_VN_CHAR}]*(?<![qQ])[uU][ỳýỷỹỵỲÝỶỸỴ](?![{_VN_CHAR}])')
+_NEW_TO_OLD_PAIRS = {
+    'oà': 'òa', 'oá': 'óa', 'oả': 'ỏa', 'oã': 'õa', 'oạ': 'ọa',
+    'Oà': 'Òa', 'Oá': 'Óa', 'Oả': 'Ỏa', 'Oã': 'Õa', 'Oạ': 'Ọa',
+    'OÀ': 'ÒA', 'OÁ': 'ÓA', 'OẢ': 'ỎA', 'OÃ': 'ÕA', 'OẠ': 'ỌA',
+    'oè': 'òe', 'oé': 'óe', 'oẻ': 'ỏe', 'oẽ': 'õe', 'oẹ': 'ọe',
+    'Oè': 'Òe', 'Oé': 'Óe', 'Oẻ': 'Ỏe', 'Oẽ': 'Õe', 'Oẹ': 'Ọe',
+    'OÈ': 'ÒE', 'OÉ': 'ÓE', 'OẺ': 'ỎE', 'OẼ': 'ÕE', 'OẸ': 'ỌE',
+    'uỳ': 'ùy', 'uý': 'úy', 'uỷ': 'ủy', 'uỹ': 'ũy', 'uỵ': 'ụy',
+    'Uỳ': 'Ùy', 'Uý': 'Úy', 'Uỷ': 'Ủy', 'Uỹ': 'Ũy', 'Uỵ': 'Ụy',
+    'UỲ': 'ÙY', 'UÝ': 'ÚY', 'UỶ': 'ỦY', 'UỸ': 'ŨY', 'UỴ': 'ỤY',
+}
+_INVARIANT_QUY_MAP = {
+    'qùy': 'quỳ', 'qúy': 'quý', 'qủy': 'quỷ', 'qũy': 'quỹ', 'qụy': 'quỵ',
+    'Qùy': 'Quỳ', 'Qúy': 'Quý', 'Qủy': 'Quỷ', 'Qũy': 'Quỹ', 'Qụy': 'Quỵ',
+    'QÙY': 'QUỲ', 'QÚY': 'QUÝ', 'QỦY': 'QUỶ', 'QŨY': 'QUỸ', 'QỤY': 'QUỴ',
+}
+_INVARIANT_QUY_RE = re.compile(rf"(?<![{_VN_CHAR}])({'|'.join(_INVARIANT_QUY_MAP)})(?![{_VN_CHAR}])")
+_FOREIGN_WORD_GUARD_RE = re.compile(
+    r'[fjwzFJWZ]|^(?:chl|br|cl|dr|fl|fr|gl|gr|pl|pr|sc|sk|sl|sm|sn|sp|st|sw)',
+    re.IGNORECASE,
+)
+
+
+def _normalize_vi_tones_old(text: str) -> str:
+    """Normalize Vietnamese oa/oe/uy to traditional style ('old') and repair qu+y tone placement."""
+    text = _INVARIANT_QUY_RE.sub(lambda m: _INVARIANT_QUY_MAP.get(m.group(1), m.group(1)), text)
+
+    def _repl(match) -> str:
+        word = match.group(0)
+        if _FOREIGN_WORD_GUARD_RE.search(word):
+            return word
+        for src, dst in _NEW_TO_OLD_PAIRS.items():
+            if word.endswith(src):
+                return word[:-len(src)] + dst
+        return word
+
+    text = _TONE_NEW_RE.sub(_repl, text)
+    return _TONE_NEW_UY_RE.sub(_repl, text)
+
+
 def _polish_vi_inline_markup(markup: str) -> str:
-    """Normalize text nodes inside inline XML markup to NFC and fix Vietnamese punctuation/dashes."""
+    """Normalize text nodes inside inline XML markup to NFC, traditional tones, and punctuation."""
     tokens = re.split(r'(<[^>]+>)', markup)
     for idx in range(0, len(tokens), 2):
         tok = tokens[idx]
         if not tok:
             continue
         tok = unicodedata.normalize('NFC', tok)
+        tok = _normalize_vi_tones_old(tok)
         tok = re.sub(r'(?<=[\wÀ-ỹ”\)])[ \t]+([,;?!])', r'\1', tok)
         tok = re.sub(r'([.?!…])[ \t]{2,}', r'\1 ', tok)
         tok = re.sub(

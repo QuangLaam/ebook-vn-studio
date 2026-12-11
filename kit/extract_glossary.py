@@ -25,8 +25,10 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from kit.security import localname, parse_xml_safe, validate_zip_members
+from kit.vi_linguistics import DEFAULT_TONE_STYLE, normalize_tone_style
 
 DEFAULT_DOMAIN_BANK = os.path.join(REPO_ROOT, "kit", "assets", "domain_glossary_vi.txt")
+DEFAULT_DOMAIN_PACKS_JSON = os.path.join(REPO_ROOT, "kit", "assets", "domain_packs_vi.json")
 DEFAULT_CALIBRE_GLOSSARY = os.path.expanduser(
     "~/Library/Preferences/calibre/plugins/ebook-translator/glossary.txt"
 )
@@ -116,6 +118,67 @@ def _extract_book_texts(epub_path: str) -> tuple[str, str, set[str]]:
     return "\n".join(full_parts), "\n".join(prose_parts), headings
 
 
+def select_domain_packs(
+    full_text: str,
+    domains_spec: str = "auto",
+    packs_path: str = DEFAULT_DOMAIN_PACKS_JSON,
+) -> tuple[list[dict], list[tuple[str, str, str]]]:
+    """Select relevant domain packs from domain_packs_vi.json based on book content or explicit spec."""
+    spec = (domains_spec or "auto").strip()
+    if spec.lower() == "none" or not packs_path or not os.path.exists(packs_path):
+        return [], []
+    try:
+        with open(packs_path, "r", encoding="utf-8") as f:
+            packs_data = json.load(f).get("domain_glossaries") or {}
+    except Exception:
+        return [], []
+
+    stats: list[tuple[str, int, int, list[dict]]] = []
+    for domain, entries in packs_data.items():
+        distinct_seen: set[str] = set()
+        total_hits = 0
+        for item in entries:
+            en = item.get("en") or ""
+            if not en:
+                continue
+            cnt = full_text.count(en)
+            if cnt > 0:
+                distinct_seen.add(en.lower())
+                total_hits += cnt
+        stats.append((domain, len(distinct_seen), total_hits, entries))
+
+    selected: list[tuple[str, int, int, list[dict]]] = []
+    spec_low = spec.lower()
+    if spec_low == "auto":
+        qualified = [s for s in stats if s[1] >= 3 and s[2] >= 8]
+        qualified.sort(key=lambda s: (-s[1], -s[2], s[0]))
+        selected = qualified[:2]
+    elif spec_low == "all":
+        selected = [s for s in stats if s[1] >= 1]
+        selected.sort(key=lambda s: (-s[1], -s[2], s[0]))
+    else:
+        tokens = [t.strip().lower() for t in spec.split(",") if t.strip()]
+        for s in stats:
+            dom_low = s[0].lower()
+            if any(dom_low == tok or dom_low.startswith(tok) for tok in tokens):
+                selected.append(s)
+
+    activated_summary: list[dict] = []
+    pairs: list[tuple[str, str, str]] = []
+    for domain, distinct_cnt, total_hits, entries in selected:
+        activated_summary.append({
+            "domain": domain,
+            "distinct_concepts": distinct_cnt,
+            "total_hits": total_hits,
+        })
+        for item in entries:
+            en = item.get("en") or ""
+            vi = item.get("vi") or ""
+            if en and vi:
+                pairs.append((en, vi, f"pack:{domain}"))
+    return activated_summary, pairs
+
+
 def build_glossary(
     epub_path: str,
     top_n: int = 25,
@@ -123,6 +186,8 @@ def build_glossary(
     domain_bank_path: str | None = DEFAULT_DOMAIN_BANK,
     extra_glossary_path: str | None = None,
     include_proper_nouns: bool = False,
+    domains: str = "auto",
+    tone_style: str = DEFAULT_TONE_STYLE,
 ) -> dict:
     full_text, prose_text, headings = _extract_book_texts(epub_path)
 
@@ -131,22 +196,30 @@ def build_glossary(
     seen_src: set[str] = set()
     unsafe_skipped = 0
 
+    candidates: list[tuple[str, str, str]] = []
     for bank_path, source_kind in ((extra_glossary_path, "extra"), (domain_bank_path, "domain")):
         for src, dst in load_glossary_bank(bank_path or ""):
-            if src in seen_src:
-                continue
-            if not _is_safe_substring_term(src):
-                unsafe_skipped += 1
-                continue
-            cnt = full_text.count(src)
-            if cnt > 0:
-                seen_src.add(src)
-                matched_entries.append({
-                    "term": src,
-                    "translation": dst,
-                    "count": cnt,
-                    "source": source_kind,
-                })
+            candidates.append((src, dst, source_kind))
+
+    activated_packs, pack_pairs = select_domain_packs(full_text, domains_spec=domains)
+    candidates.extend(pack_pairs)
+
+    for src, dst, source_kind in candidates:
+        if src in seen_src:
+            continue
+        if not _is_safe_substring_term(src):
+            unsafe_skipped += 1
+            continue
+        cnt = full_text.count(src)
+        if cnt > 0:
+            seen_src.add(src)
+            norm_dst, _ = normalize_tone_style(dst, style=tone_style)
+            matched_entries.append({
+                "term": src,
+                "translation": norm_dst,
+                "count": cnt,
+                "source": source_kind,
+            })
 
     # 2. Scan body prose ONLY for recurring proper-noun candidates (never auto-freeze headings)
     phrase_counts: Counter[str] = Counter()
@@ -202,8 +275,11 @@ def build_glossary(
     return {
         "epub": epub_path,
         "domain_bank": domain_bank_path,
+        "tone_style": tone_style,
+        "activated_domain_packs": activated_packs,
         "matched_domain_count": sum(1 for e in matched_entries if e["source"] == "domain"),
         "matched_extra_count": sum(1 for e in matched_entries if e["source"] == "extra"),
+        "matched_pack_count": sum(1 for e in matched_entries if str(e["source"]).startswith("pack:")),
         "active_entries_count": len(active_entries),
         "review_candidates_count": len(review_candidates),
         "unsafe_skipped": unsafe_skipped,
@@ -240,6 +316,17 @@ def main():
         help="Also write extracted proper-noun candidates (Term -> Term) into the output glossary.",
     )
     parser.add_argument(
+        "--domains",
+        default="auto",
+        help="Domain packs from domain_packs_vi.json: 'auto', 'all', 'none', or comma-separated slugs.",
+    )
+    parser.add_argument(
+        "--tone-style",
+        choices=("old", "new"),
+        default=DEFAULT_TONE_STYLE,
+        help="Vietnamese oa/oe/uy tone placement style for glossary targets (default: old).",
+    )
+    parser.add_argument(
         "--out",
         default=None,
         help=f"Output glossary .txt path (e.g. {DEFAULT_CALIBRE_GLOSSARY}).",
@@ -254,6 +341,8 @@ def main():
         domain_bank_path=None if args.no_domain_bank else args.domain_bank,
         extra_glossary_path=args.extra,
         include_proper_nouns=args.include_proper_nouns,
+        domains=args.domains,
+        tone_style=args.tone_style,
     )
     if args.out:
         out_path = os.path.expanduser(args.out)

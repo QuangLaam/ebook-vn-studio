@@ -17,6 +17,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from kit.security import XHTML_NS, localname, parse_xml_safe, sanitize_xhtml_tree, validate_zip_members
+from kit.vi_linguistics import DEFAULT_TONE_STYLE, inspect_epub_embedded_fonts, normalize_tone_style
 
 NS = {"x": XHTML_NS}
 
@@ -342,18 +343,22 @@ def _has_vi_ancestor(el, body) -> bool:
     return False
 
 
-def _polish_vi_text_segment(s: str) -> tuple[str, int, int]:
-    """Normalize to NFC, fix spaces before Vietnamese punctuation, and bind non-breaking spaces."""
+def _polish_vi_text_segment(s: str, tone_style: str = DEFAULT_TONE_STYLE) -> tuple[str, int, int, int]:
+    """Normalize to NFC, unify oa/oe/uy tone placement, fix punctuation spaces, and bind nbsp."""
     orig = s
     norm = unicodedata.normalize("NFC", s)
-    after_punct = re.sub(r"(?<=[\wÀ-ỹ”\)])[ \t]+([,;?!])", r"\1", norm)
+    if tone_style in ("old", "new"):
+        norm_toned, tones_fixed = normalize_tone_style(norm, style=tone_style)
+    else:
+        norm_toned, tones_fixed = norm, 0
+    after_punct = re.sub(r"(?<=[\wÀ-ỹ”\)])[ \t]+([,;?!])", r"\1", norm_toned)
     after_punct = re.sub(r"([.?!…])[ \t]{2,}", r"\1 ", after_punct)
     after_punct = re.sub(
         r"(?<![-/])\b((?:1[89]|20)\d{2})-((?:1[89]|20)\d{2})\b(?![-/])",
         "\\1\u2013\\2",
         after_punct,
     )
-    punct_fixed = 1 if after_punct != norm else 0
+    punct_fixed = 1 if after_punct != norm_toned else 0
 
     after_label_nbsp = re.sub(
         r"\b(Chương|Phần|Mục|Hình|Bảng|Phụ lục|Bước|Tập|Quyển)[ \t]+(\d+|[IVXLCDM]+)\b",
@@ -367,13 +372,17 @@ def _polish_vi_text_segment(s: str) -> tuple[str, int, int]:
     )
     nbsp_bound = 1 if after_unit_nbsp != after_punct else 0
     if after_unit_nbsp == orig:
-        return orig, 0, 0
-    return after_unit_nbsp, punct_fixed, nbsp_bound
+        return orig, 0, 0, 0
+    return after_unit_nbsp, punct_fixed, nbsp_bound, tones_fixed
 
 
-def polish_vi_microtypography(root, is_bilingual: bool | None = None) -> dict:
-    """Normalize Vietnamese text nodes to NFC, clean spacing before [,;?!], and bind non-breaking spaces."""
-    stats = {"nfc_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0}
+def polish_vi_microtypography(
+    root,
+    is_bilingual: bool | None = None,
+    tone_style: str = DEFAULT_TONE_STYLE,
+) -> dict:
+    """Normalize Vietnamese text nodes to NFC, unify tone placement, clean punctuation, and bind nbsp."""
+    stats = {"nfc_normalized": 0, "tones_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0}
     body = root.find("./x:body", namespaces=NS)
     if body is None:
         return stats
@@ -397,11 +406,12 @@ def polish_vi_microtypography(root, is_bilingual: bool | None = None) -> dict:
         el_allowed = (not is_bilingual) or _has_vi_ancestor(el, body)
         if el.text and el_allowed:
             was_nfc = unicodedata.is_normalized("NFC", el.text)
-            new_t, pf, nb = _polish_vi_text_segment(el.text)
+            new_t, pf, nb, tf = _polish_vi_text_segment(el.text, tone_style=tone_style)
             if new_t != el.text:
                 el.text = new_t
                 if not was_nfc:
                     stats["nfc_normalized"] += 1
+                stats["tones_normalized"] += tf
                 stats["punct_spaces_fixed"] += pf
                 stats["nbsp_bound"] += nb
 
@@ -409,11 +419,12 @@ def polish_vi_microtypography(root, is_bilingual: bool | None = None) -> dict:
         tail_allowed = (parent is not None) and ((not is_bilingual) or _has_vi_ancestor(parent, body))
         if el.tail and tail_allowed and not should_skip(parent):
             was_nfc = unicodedata.is_normalized("NFC", el.tail)
-            new_tail, pf, nb = _polish_vi_text_segment(el.tail)
+            new_tail, pf, nb, tf = _polish_vi_text_segment(el.tail, tone_style=tone_style)
             if new_tail != el.tail:
                 el.tail = new_tail
                 if not was_nfc:
                     stats["nfc_normalized"] += 1
+                stats["tones_normalized"] += tf
                 stats["punct_spaces_fixed"] += pf
                 stats["nbsp_bound"] += nb
 
@@ -506,6 +517,26 @@ def strip_old_editorial_css(css_text: str) -> str:
         idx = css_text.find(EDITORIAL_MARKER_V1)
         return css_text[:idx].rstrip()
     return css_text.rstrip()
+
+
+def strip_incomplete_font_faces(css_text: str, bad_basenames: set[str]) -> tuple[str, int]:
+    """Remove @font-face blocks referencing embedded fonts missing Vietnamese glyphs."""
+    if not bad_basenames:
+        return css_text, 0
+    bad_low = [b.lower() for b in bad_basenames if b]
+    stripped = 0
+
+    def _repl(match: re.Match) -> str:
+        nonlocal stripped
+        block = match.group(0)
+        b_low = block.lower()
+        if any(bn in b_low for bn in bad_low):
+            stripped += 1
+            return ""
+        return block
+
+    out = re.sub(r"@font-face\s*\{[^}]*\}", _repl, css_text, flags=re.IGNORECASE | re.DOTALL)
+    return out, stripped
 
 
 def inner_xml(el) -> str:
@@ -1134,11 +1165,13 @@ def polish_epub(
     css_only: bool = False,
     profile: str = "auto",
     source_path: str | None = None,
+    tone_style: str = DEFAULT_TONE_STYLE,
 ) -> dict:
     tmp_path = epub_path + ".polish.tmp"
     summary = {
         "epub": epub_path,
         "css_only": css_only,
+        "tone_style": tone_style,
         "requested_profile": profile,
         "resolved_profile": profile,
         "retail_structured": False,
@@ -1151,9 +1184,10 @@ def polish_epub(
         "li_items_restored": 0,
         "subheadings": 0,
         "callouts": 0,
-        "micro_typography": {"nfc_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0},
+        "micro_typography": {"nfc_normalized": 0, "tones_normalized": 0, "punct_spaces_fixed": 0, "nbsp_bound": 0},
         "inline_colors_cleaned": 0,
         "css_colors_cleaned": 0,
+        "incomplete_font_faces_stripped": 0,
     }
 
     with zipfile.ZipFile(epub_path, "r") as zin:
@@ -1182,6 +1216,8 @@ def polish_epub(
         css_names = sorted([n for n in namelist if n.endswith(".css")])
         non_page_css = [n for n in css_names if not n.endswith("page_styles.css")]
         main_css_target = next((n for n in non_page_css if n.endswith("stylesheet.css")), non_page_css[0] if non_page_css else None)
+        font_report = inspect_epub_embedded_fonts(zin)
+        bad_font_basenames = {os.path.basename(f["file"]) for f in font_report["incomplete_fonts"]}
 
         updated = {}
         for name in html_names:
@@ -1204,7 +1240,7 @@ def polish_epub(
                 summary["subheadings"] += sc["subheadings"]
                 summary["callouts"] += sc["callouts"]
 
-            micro = polish_vi_microtypography(root)
+            micro = polish_vi_microtypography(root, tone_style=tone_style)
             for k, v in micro.items():
                 summary["micro_typography"][k] += v
 
@@ -1218,6 +1254,8 @@ def polish_epub(
                 base_css = strip_old_editorial_css(raw_css)
                 cleaned_css, c_changed = clean_css_hardcoded_colors(base_css)
                 summary["css_colors_cleaned"] += c_changed
+                cleaned_css, ff_stripped = strip_incomplete_font_faces(cleaned_css, bad_font_basenames)
+                summary["incomplete_font_faces_stripped"] += ff_stripped
                 if name == main_css_target:
                     cleaned_css = cleaned_css.rstrip() + "\n" + editorial_css
                 updated[name] = cleaned_css.encode("utf-8")
@@ -1239,10 +1277,22 @@ def main():
     parser.add_argument("--css-only", action="store_true", help="Sanitize HTML & apply Design 101 CSS/micro-typography without reflowing paragraphs.")
     parser.add_argument("--profile", choices=("auto", "nonfiction", "fiction"), default="auto", help="Editorial rhythm profile.")
     parser.add_argument("--source", default=None, help="Optional original EPUB to restore flattened <ul>/<ol> items.")
+    parser.add_argument(
+        "--tone-style",
+        choices=("old", "new", "keep"),
+        default=DEFAULT_TONE_STYLE,
+        help="Vietnamese oa/oe/uy tone placement style (default: old).",
+    )
     parser.add_argument("--json", action="store_true", help="Output JSON summary.")
     args = parser.parse_args()
 
-    res = polish_epub(args.epub_path, css_only=args.css_only, profile=args.profile, source_path=args.source)
+    res = polish_epub(
+        args.epub_path,
+        css_only=args.css_only,
+        profile=args.profile,
+        source_path=args.source,
+        tone_style=args.tone_style,
+    )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

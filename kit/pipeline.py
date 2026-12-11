@@ -22,6 +22,7 @@ def run_pipeline(
     css_only_typography: bool = False,
     profile: str = "auto",
     source_path: str | None = None,
+    tone_style: str = "old",
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
@@ -30,9 +31,16 @@ def run_pipeline(
     shutil.copy2(epub_path, bak_path)
     try:
         img_res = heal_epub_images(epub_path, bilingual=(mode == "bilingual"))
-        typo_res = polish_epub(epub_path, css_only=(css_only_typography or mode == "bilingual"), profile=profile, source_path=source_path)
+        typo_res = polish_epub(
+            epub_path,
+            css_only=(css_only_typography or mode == "bilingual"),
+            profile=profile,
+            source_path=source_path,
+            tone_style=tone_style,
+        )
         toc_res = inspect_and_repair_toc(epub_path, repair_broken_anchors=True)
-        gate_res = run_epub_gate(epub_path, mode=mode, source_path=source_path)
+        gate_tone = tone_style if tone_style in ("old", "new") else "old"
+        gate_res = run_epub_gate(epub_path, mode=mode, source_path=source_path, tone_style=gate_tone)
     except Exception:
         shutil.copy2(bak_path, epub_path)
         os.remove(bak_path)
@@ -62,6 +70,12 @@ def main():
     parser.add_argument("--css-only-typography", action="store_true", help="Keep paragraph structure untouched and apply Design 101 CSS/micro-typography only.")
     parser.add_argument("--profile", choices=("auto", "nonfiction", "fiction"), default="auto", help="Editorial rhythm profile.")
     parser.add_argument("--source", default=None, help="Optional original EPUB/PDF for 1-1 parity verification.")
+    parser.add_argument(
+        "--tone-style",
+        choices=("old", "new", "keep"),
+        default="old",
+        help="Vietnamese oa/oe/uy tone placement style (default: old).",
+    )
     parser.add_argument("--json", action="store_true", help="Output JSON summary.")
     args = parser.parse_args()
 
@@ -71,6 +85,7 @@ def main():
         css_only_typography=args.css_only_typography,
         profile=args.profile,
         source_path=args.source,
+        tone_style=args.tone_style,
     )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))

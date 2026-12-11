@@ -2,12 +2,12 @@
 
 ## Kiến trúc An toàn 4 Bước (Distilled từ Book Translation 101)
 0. **Cổng Tiền Dịch — Glossary Gọn + Book Voice/Pronoun Card (`extract_glossary.py` + `book_profile.py`):** **Bắt buộc chạy trước khi dịch bất kỳ sách mới nào trong Calibre.**
-   - `extract_glossary.py` lọc các thuật ngữ lõi thực sự xuất hiện trong cuốn sách từ `kit/assets/domain_glossary_vi.txt` (tiếng Việt sạch, không lặp ngoặc `(English)` hay dấu `/` cơ học), xếp **cụm dài trước — ngắn sau** và chặn chuỗi ngắn `< 6` ký tự an toàn với `str.replace()`.
-   - `book_profile.py --apply-calibre` quét cấu trúc toàn sách offline (thể loại, mật độ hội thoại, tỷ lệ ngôi xưng `I/you/he`, chỉ báo sách thực hành) để sinh thẻ **`[BOOK CONTEXT]` 4 dòng** khóa giọng văn & xưng hô toàn cục cho các chunk 3.000 ký tự chạy song song, sau đó tiêm vào prompt DeepSeek mà vẫn giữ nguyên `api_keys`.
-   - `doctor_and_patch.py --check` xác nhận `glossary_enabled: true`, `glossary_entries > 0`, `has_book_context: true`, Prompt Rule 1 (tự do tách/gộp câu trong cùng đoạn `<p>`) và Rule 6 (mở ngoặc tiếng Anh ở lần đầu / chơi chữ / ảnh).
-1. **Lớp Dịch (Calibre + DeepSeek API):** Calibre gửi cụm văn bản 3.000 ký tự qua DeepSeek (`deepseek-chat`, `temperature=0.4`, khóa đếm đoạn 1-1 `\n\n`, bám `[BOOK CONTEXT]` + Glossary sạch). Plugin đã được vá sẵn (`DP Alignment`, khóa `page_id`, tách đúng từng thẻ `<li>` trong `<ul>/<ol>`, giữ link Mục Lục `<a href>` & mỏ neo `id`, không rò màu xám `#888888`, không cắt mã `{{id_00000}}`).
-2. **Lớp Chế bản Design 101 & Đối Chiếu Offline (`kit/`):** **Bắt buộc chạy trước khi chép sách lên Boox / iPad.** Chạy hoàn toàn cục bộ qua Python tích hợp của Calibre (`/Applications/calibre.app/Contents/MacOS/calibre-debug`), không gọi mạng, tự quét bỏ mã độc `<script>`/`<iframe>`/tracker, khôi phục danh sách `<ul>/<ol>` bị gộp khi truyền `--source`, dàn trang theo 5 nguyên tắc Design 101 (`fiction` / `nonfiction`), và đối chiếu 1-1 sách gốc ↔ sách dịch qua 9 cổng kiểm định.
-3. **Rà Soát Ngoại Lệ Có Chọn Lọc (`audit_exceptions.py`):** Thay vì chạy LLM thứ hai hiệu đính mù 100% sách (dễ over-editing và tốn gấp đôi API), công cụ offline khoanh vùng đúng chương/đoạn có cờ đỏ (`P0_CRITICAL`: nghi tóm tắt/cắt đoạn, rò tiếng Anh; `P1_HIGH`: rớt số liệu/năm/%, lặp ngoặc đơn tiếng Anh; `P2_POLISH`: ổ dịch sượng *translationese*, trôi biến thể thuật ngữ).
+   - `extract_glossary.py --domains auto` lọc các thuật ngữ lõi thực sự xuất hiện trong cuốn sách từ `kit/assets/domain_glossary_vi.txt` kết hợp 14 gói chuyên ngành trong `kit/assets/domain_packs_vi.json` (đồng bộ từ `design-os-vietnamese` qua `kit/sync_from_design_os_vi.py`; tiếng Việt sạch, không lặp ngoặc `(English)` hay dấu `/` cơ học), xếp **cụm dài trước — ngắn sau** và chặn chuỗi ngắn `< 6` ký tự an toàn với `str.replace()`.
+   - `book_profile.py --apply-calibre` quét cấu trúc toàn sách offline (thể loại, mật độ hội thoại, tỷ lệ ngôi xưng `I/you/he`, chỉ báo sách thực hành, gói chuyên ngành phát hiện) để sinh thẻ **`[BOOK CONTEXT]` 4 dòng** khóa giọng văn & xưng hô toàn cục cho các chunk 3.000 ký tự chạy song song, sau đó tiêm vào prompt DeepSeek mà vẫn giữ nguyên `api_keys`.
+   - `doctor_and_patch.py --check` xác nhận `glossary_enabled: true`, `glossary_entries > 0`, `has_book_context: true`, Prompt Rule 1 (tự do tách/gộp câu trong cùng đoạn `<p>`), Rule 6 (mở ngoặc tiếng Anh ở lần đầu / chơi chữ / ảnh), và Rule 7 (chuẩn dấu ngang & kiểu bỏ dấu truyền thống `hòa, hóa, khỏe, thủy, tùy, ngụy`).
+1. **Lớp Dịch (Calibre + DeepSeek API):** Calibre gửi cụm văn bản 3.000 ký tự qua DeepSeek (`deepseek-chat`, `temperature=0.4`, khóa đếm đoạn 1-1 `\n\n`, bám `[BOOK CONTEXT]` + Glossary sạch). Plugin đã được vá sẵn (`DP Alignment`, khóa `page_id`, tách đúng từng thẻ `<li>` trong `<ul>/<ol>`, giữ link Mục Lục `<a href>` & mỏ neo `id`, không rò màu xám `#888888`, không cắt mã `{{id_00000}}`, đồng nhất dấu thanh kiểu truyền thống & dọn dấu câu ngay khi ghi đoạn dịch).
+2. **Lớp Chế bản Design 101 & Đối Chiếu Offline (`kit/`):** **Bắt buộc chạy trước khi chép sách lên Boox / iPad.** Chạy hoàn toàn cục bộ qua Python tích hợp của Calibre (`/Applications/calibre.app/Contents/MacOS/calibre-debug`), không gọi mạng, tự quét bỏ mã độc `<script>`/`<iframe>`/tracker, khôi phục danh sách `<ul>/<ol>` bị gộp khi truyền `--source`, dàn trang theo 5 nguyên tắc Design 101 (`fiction` / `nonfiction`), đồng nhất dấu thanh (`--tone-style old|new|keep`), kiểm Mojibake & 134 ký tự Tiếng Việt trong font `.ttf`/`.otf` nhúng, và đối chiếu 1-1 sách gốc ↔ sách dịch qua 9 cổng kiểm định.
+3. **Rà Soát Ngoại Lệ Có Chọn Lọc (`audit_exceptions.py`):** Thay vì chạy LLM thứ hai hiệu đính mù 100% sách (dễ over-editing và tốn gấp đôi API), công cụ offline khoanh vùng đúng chương/đoạn có cờ đỏ (`P0_CRITICAL`: nghi tóm tắt/cắt đoạn, rò tiếng Anh; `P1_HIGH`: rớt số liệu/năm/%, lặp ngoặc đơn tiếng Anh; `P2_POLISH`: ổ dịch sượng *translationese*, bẫy dịch máy chuyên ngành từ `domain_packs_vi.json`, trôi biến thể thuật ngữ).
 
 ## Các lệnh thường dùng (`v2.1`)
 
@@ -15,9 +15,12 @@
 CALIBRE_PY="/Applications/calibre.app/Contents/MacOS/calibre-debug"
 KIT="./kit"
 
-# 0a. BẮT BUỘC TRƯỚC KHI DỊCH: Tạo glossary sạch (không lặp ngoặc) cho cuốn sách
+# 0a. BẮT BUỘC TRƯỚC KHI DỊCH: Tạo glossary sạch (tự nạp gói chuyên ngành nếu phù hợp) cho cuốn sách
 "$CALIBRE_PY" -e "$KIT/extract_glossary.py" -- "/duong/dan/sach-goc.epub" \
-  --out "$HOME/Library/Preferences/calibre/plugins/ebook-translator/glossary.txt" --json
+  --domains auto --out "$HOME/Library/Preferences/calibre/plugins/ebook-translator/glossary.txt" --json
+
+# (Tùy chọn) Đồng bộ lại 14 gói thuật ngữ & bẫy dịch máy khi plugin design-os-vietnamese cập nhật
+"$CALIBRE_PY" -e "$KIT/sync_from_design_os_vi.py" -- --json
 
 # 0b. BẮT BUỘC TRƯỚC KHI DỊCH: Tạo thẻ [BOOK CONTEXT] (giọng văn + xưng hô toàn sách) & tiêm vào Calibre
 "$CALIBRE_PY" -e "$KIT/book_profile.py" -- "/duong/dan/sach-goc.epub" --apply-calibre --json

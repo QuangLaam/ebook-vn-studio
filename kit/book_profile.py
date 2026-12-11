@@ -18,7 +18,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from kit.doctor_and_patch import BOOK_CONTEXT_END, BOOK_CONTEXT_START, apply_plugin_config_patch
-from kit.extract_glossary import COMMON_STARTERS, NON_PROPER_TITLE_WORDS
+from kit.extract_glossary import COMMON_STARTERS, NON_PROPER_TITLE_WORDS, select_domain_packs
 from kit.security import localname, parse_xml_safe, validate_zip_members
 
 VOICE_PRESETS = {
@@ -111,6 +111,7 @@ def analyze_book_profile(
     third_person_hits = 0
     practical_hits = 0
     entity_counts: Counter[str] = Counter()
+    text_parts: list[str] = []
 
     with zipfile.ZipFile(epub_path, "r") as zf:
         validate_zip_members(zf)
@@ -137,6 +138,7 @@ def analyze_book_profile(
                     txt = " ".join("".join(el.itertext()).split())
                     if len(txt) < 15:
                         continue
+                    text_parts.append(txt)
                     para_count += 1
                     words = re.findall(r"\b[A-Za-z’']+\b", txt)
                     word_total += len(words)
@@ -219,6 +221,7 @@ def analyze_book_profile(
     book_context_card = "\n".join(card_lines)
 
     top_entities = [{"name": k, "count": v} for k, v in entity_counts.most_common(12) if v >= 5]
+    detected_domain_packs, _ = select_domain_packs("\n".join(text_parts), domains_spec="auto")
 
     return {
         "epub": epub_path,
@@ -226,6 +229,7 @@ def analyze_book_profile(
         "author": author,
         "detected_genre": detected_genre,
         "genre_label": preset["label"],
+        "detected_domain_packs": detected_domain_packs,
         "signals": {
             "paragraphs": para_count,
             "words": word_total,

@@ -26,6 +26,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from kit.compare_books import _resolve_spine_and_ncx
+from kit.extract_glossary import select_domain_packs
 from kit.security import XHTML_NS, localname, parse_xml_safe, validate_zip_members
 
 VI_DIACRITIC_RE = re.compile(
@@ -43,7 +44,42 @@ TRANSLATIONESE_PATTERNS = [
     (re.compile(r"\bbởi vì rằng\b", re.I), "bởi vì rằng"),
     (re.compile(r"\bnhững gì mà\b", re.I), "những gì mà"),
     (re.compile(r"\bđược tìm thấy bởi\b|\bđược tạo ra bởi\b", re.I), "bị động bởi"),
+    (re.compile(r"\bnó\s+là\s+(?:rất\s+)?(?:quan\s+trọng|cần\s+thiết)\s+để\b", re.I), "nó là quan trọng/cần thiết để"),
+    (re.compile(r"\b(?:làm|thực\s+hiện)\s+một\s+quyết\s+định\b", re.I), "làm/thực hiện một quyết định"),
+    (re.compile(r"\blấy\s+một\s+hành\s+động\b", re.I), "lấy một hành động"),
+    (re.compile(r"\bđiều\s+tương\s+tự\s+(?:cũng\s+)?đúng\s+với\b", re.I), "điều tương tự đúng với"),
+    (re.compile(r"\bchỉ\s+vì\s+[^,.\n]{3,40}\s+nên\s+là\b", re.I), "chỉ vì ... nên là"),
+    (re.compile(r"\bbị\s+(?:nâng\s+cấp|thăng\s+chức|khen\s+thưởng|trao\s+tặng)\b", re.I), "bị + động từ tích cực"),
 ]
+
+DEFAULT_DOMAIN_PACKS_JSON = os.path.join(REPO_ROOT, "kit", "assets", "domain_packs_vi.json")
+
+
+def _load_calque_trap_patterns(
+    allowed_domains: set[str] | None = None,
+    packs_path: str = DEFAULT_DOMAIN_PACKS_JSON,
+) -> list[tuple[re.Pattern, dict]]:
+    if allowed_domains is not None and not allowed_domains:
+        return []
+    if not packs_path or not os.path.exists(packs_path):
+        return []
+    try:
+        with open(packs_path, "r", encoding="utf-8") as f:
+            traps = json.load(f).get("calque_traps") or []
+    except Exception:
+        return []
+    compiled = []
+    for item in traps:
+        calque = (item.get("calque") or "").strip().lower()
+        if not calque:
+            continue
+        if allowed_domains is not None:
+            if item.get("domain") not in allowed_domains:
+                continue
+        elif len(calque.split()) < 4:
+            continue
+        compiled.append((re.compile(rf"(?<!\w){re.escape(calque)}(?!\w)"), item))
+    return compiled
 
 # Known competing Vietnamese translations of core domain terms (drift check)
 COMPETING_TERM_GROUPS = {
@@ -143,6 +179,11 @@ def audit_epub_exceptions(
     exceptions: list[dict] = []
     book_paren_counts: Counter[str] = Counter()
     book_term_hits: dict[str, Counter[str]] = {k: Counter() for k in COMPETING_TERM_GROUPS}
+    if src_chapters:
+        detected_packs, _ = select_domain_packs(" ".join(c["text"] for c in src_chapters), domains_spec="auto")
+        calque_trap_patterns = _load_calque_trap_patterns(allowed_domains={d["domain"] for d in detected_packs})
+    else:
+        calque_trap_patterns = _load_calque_trap_patterns(allowed_domains=None)
     flagged_files: set[str] = set()
 
     for idx, ch in enumerate(vi_chapters):
@@ -235,6 +276,30 @@ def audit_epub_exceptions(
                         "per_1k_words": density_per_1k,
                         "top_markers": dict(calque_breakdown.most_common(4)),
                     },
+                })
+
+        # 4b. Domain calque traps from design-os-vietnamese packs
+        if not is_meta_file and calque_trap_patterns:
+            trap_hits = 0
+            trap_samples = []
+            for pat, meta in calque_trap_patterns:
+                cnt = len(pat.findall(text_low))
+                if cnt:
+                    trap_hits += cnt
+                    if len(trap_samples) < 5:
+                        trap_samples.append({
+                            "calque": _preview(meta.get("calque", ""), 50),
+                            "suggest": _preview(meta.get("suggest", ""), 50),
+                            "domain": meta.get("domain", ""),
+                            "count": cnt,
+                        })
+            if trap_hits > 0:
+                flagged_files.add(fname)
+                exceptions.append({
+                    "severity": "P2_POLISH",
+                    "code": "domain_calque_suspects",
+                    "file": fname,
+                    "details": {"hits": trap_hits, "samples": trap_samples},
                 })
 
         # 5. Track competing domain term variants across the book

@@ -18,6 +18,7 @@ Tài liệu tham chiếu quy tắc chế bản sách điện tử tiếng Việt
 - **Chống "Dòng sông trắng" (*Anti-River*) trên khối hẹp:** Đặt cứng `text-align: left; hyphens: none; -webkit-hyphens: none` cho `blockquote`, `td`, `th`, `p.callout-box` (`0` kế thừa `justify`); cố định `figcaption` ở `font-size: 0.86em; line-height: 1.45` độc lập với `line-height: 1.65` của chính văn.
 - **Kỷ luật Nhấn mạnh & Casing:** Chuyển toàn bộ `body p u, body li u, body blockquote u` thành `text-decoration: none; font-style: italic` (chỉ thẻ `<a href>` được phép gạch chân); cấm `text-transform: uppercase` trên `<p>`, `<li>`, `<blockquote>` (chỉ cho phép trên nhãn tiêu đề 1 dòng `h1.heading_s4a`); cấm CSS `skewX` nghiêng giả và `letter-spacing < 0` trên chính văn.
 - **Chuẩn Dấu Ngang & Khoảng Trắng Câu:** Thu gọn `2+` khoảng trắng sau `[.?!…]` về đúng `1` khoảng trắng (`([.?!…])[ \t]{2,}` → `\1 `); chuẩn hóa khoảng năm `1800–2099` (`YYYY-YYYY`) thành en-dash không khoảng trắng `YYYY–YYYY` (`\u2013`), và chỉ dùng em-dash `—` (`\u2014`) cho ngắt mệnh đề/lời thoại.
+- **Đồng Nhất Dấu Thanh, Mã Hóa & Font Nhúng (`vi_linguistics.py`):** Mặc định đồng nhất vị trí dấu thanh `oa/oe/uy` theo kiểu truyền thống xuất bản (`--tone-style old`: `hòa, hóa, khỏe, thủy, tùy, ngụy`, hỗ trợ đổi `--tone-style new` khi cần) và sửa lỗi đặt dấu bất biến (`qúy → quý`, bỏ qua tên ngoại như `Chloé`, `Zoé`); chặn UTF-8 mojibake (`ENC001`) và kiểm tra bảng `cmap` của file `.ttf`/`.otf` nhúng trong EPUB bảo đảm đủ 134 chữ cái Tiếng Việt (bắt bẫy thiếu nhóm `ỲỳỴỵỶỷỸỹ`).
 
 ---
 
