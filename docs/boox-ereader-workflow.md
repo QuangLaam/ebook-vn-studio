@@ -58,7 +58,7 @@ Rồi chỉ cần cắm cáp và nhắn cho Agent: *"Tối ưu máy đọc sách
 4. **Làm đẹp `Thư viện` chính & xếp sách Đang đọc lên đầu:**
    * Bấm menu **`≡`** góc trên phải tab **Thư viện**:
      * Chọn **Cài đặt thư viện** → **Tiêu đề sách** → chọn hiển thị theo **Tiêu đề sách** (thay vì *Tên tệp tin* bị cắt cụt).
-     * Chọn **Quét** → **Quét bìa sách** để bung ảnh bìa thật cho toàn bộ kệ.
+     * Chọn **Quét** → **Quét lại thư viện** (để nạp toàn bộ sách mới chép qua cáp vào kệ) rồi **Quét bìa sách** để bung ảnh bìa thật cho toàn bộ kệ. *(Hoặc chạy `./skills/boox-ereader-optimizer/scripts/boox-optimize.sh rescan-library` — script sẽ tự động làm cả hai bước.)*
      * Bấm biểu tượng **Lưới/Danh sách** ở góc dưới phải để chuyển sang **Chế độ Danh sách** (hiện đủ tên sách dài + tác giả + dung lượng + `% tiến độ`).
      * Vào `≡` → **Lọc và Phân loại** → sắp xếp theo **Thời gian đọc** (giảm dần) để sách đang đọc luôn nổi lên Trang 1.
 
@@ -70,6 +70,13 @@ Rồi chỉ cần cắm cáp và nhắn cho Agent: *"Tối ưu máy đọc sách
 * **Tô sáng (Highlight) nhanh 1 chạm:** Kéo bôi đen từ **2 từ trở lên rồi thả tay** → lưu Highlight ngay lập tức (không bật nhầm hộp dịch, không giật lag). Nếu muốn bật menu chọn ngay trước khi lưu, giữ yên ngón tay ở từ cuối ~1.5 giây.
 * **Dịch cả câu / đoạn văn & Ghi chú (Không giới hạn 500 từ):** Chạm nhẹ vào đoạn đã Highlight → hộp thoại tự bật **né lên/xuống khỏi đoạn chữ** (`gesture`) → bấm **Dịch** (hoặc **Ghi chú** / **Xóa**). Có Wi-Fi sẽ hiện hộp dịch nội bộ KOReader (kèm nút **Lưu bản dịch chính vào ghi chú**); tắt Wi-Fi thì plugin `offlinetranslate.koplugin` tự đóng sạch hộp thoại KOReader rồi mở thẻ nổi **Google Dịch Offline** không bị chồng đè.
 * **Tra 1 từ đơn (100% Offline, không nhảy nhầm khi đọc sách Tiếng Việt):** Chạm giữ 1 từ rồi thả → hiện menu gọn ngay cạnh từ để chọn **Từ điển** (Anh–Việt 235.561 từ offline) / **Dịch** / **Đánh dấu**.
+* **Chép sách mới sang Boox (chống trùng tự động & hiện ngay trong Thư viện):**
+  ```bash
+  ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh push-book "/duong/dan/sach.epub"
+  # Hoặc chép nhiều cuốn cùng lúc:
+  ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh sync-books "/duong/dan/sach1.epub" "/duong/dan/sach2.epub"
+  ```
+  *(Lưu ý kỹ thuật: Chép sách bằng `adb push` thông thường không tự kích hoạt bộ quét nội bộ của Boox Library nên sách mới dễ bị ẩn khỏi kệ; lệnh `push-book` / `sync-books` đã tự động lọc trùng và chạy `rescan-library` sau khi chép xong.)*
 * **Rút toàn bộ Highlight ra file Markdown (`.md`) trên máy tính:**
   ```bash
   ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh highlights

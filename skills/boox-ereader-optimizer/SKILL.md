@@ -26,7 +26,10 @@ Quy trình chuẩn hóa đa nền tảng (macOS & Linux/WSL) để tối ưu má
    - Lưu ý mở ứng dụng **Dịch** 1 lần để tải gói **Tiếng Việt ngoại tuyến**, chọn cố định ngôn ngữ nguồn **`Anh` → `Việt`** trên thẻ dịch nổi (không để *Phát hiện ngôn ngữ* khi tắt mạng), và nhấn giữ biểu tượng **Dịch** / **KOReader** / **Onyx Sync** trong tab `Ứng dụng` chọn **Unfreeze** để Boox không tự đóng băng lại. Không khóa chạy nền `com.google.android.apps.translate` để tránh lag khởi động nguội mỗi lần dịch offline.
 6. **Đồng bộ tiến độ đọc về Thư viện Boox & Hiển thị kệ sách (`onyxbooxsync`)**:
    - Script `apply` tự tải và cài đặt `onyx-sync.apk` + plugin `onyxbooxsync.koplugin` (từ `Tukks/onyxbooxsync.koplugin`), cấp quyền `MANAGE_EXTERNAL_STORAGE` và đánh thức app một lần để đồng bộ `% tiến độ` và `lastAccess` từ KOReader sang `Thư viện` chính của Boox.
-   - Trên tab `Thư viện`, hướng dẫn người dùng: bấm menu `≡` → `Quét` → **`Quét bìa sách`**; vào `Cài đặt thư viện` đổi `Tiêu đề sách` thành hiển thị theo **Tiêu đề sách**; chuyển kệ sang **Chế độ Danh sách**; và trong `Lọc và Phân loại` chọn sắp xếp theo **Thời gian đọc** (giảm dần) để sách đang đọc luôn hiện đầu tiên.
+   - Trên tab `Thư viện`, hướng dẫn người dùng: bấm menu `≡` → `Quét` → **`Quét lại thư viện`** (nạp sách mới) rồi **`Quét bìa sách`** (bung ảnh bìa); vào `Cài đặt thư viện` đổi `Tiêu đề sách` thành hiển thị theo **Tiêu đề sách**; chuyển kệ sang **Chế độ Danh sách**; và trong `Lọc và Phân loại` chọn sắp xếp theo **Thời gian đọc** (giảm dần) để sách đang đọc luôn hiện đầu tiên.
+7. **Bắt buộc chạy `rescan-library` sau mọi lần chép sách qua `adb push` (Root Cause Boox OS 4.x):**
+   - `adb push` và broadcast `MEDIA_SCANNER_SCAN_FILE` chỉ cập nhật Android `MediaProvider`, **KHÔNG** kích hoạt `LibraryRebuildAction` của Boox `com.onyx` nên sách mới chép sẽ ẩn khỏi tab `Thư viện` chính (chỉ thấy trong chế độ Thư mục). Ngoài ra `Quét bìa sách` chỉ quét ảnh bìa cho sách đã có sẵn trong DB.
+   - Luôn chép sách qua `./scripts/boox-optimize.sh push-book` (hoặc `sync-books` khi chép nhiều cuốn), script đã tích hợp sẵn lọc trùng MD5 và tự động chạy `rescan-library` (`Quét lại thư viện` + `Quét bìa sách`) để sách mới hiện ngay lên kệ `Thư viện`.
 
 ## Các lệnh thực thi chuẩn
 
@@ -44,7 +47,15 @@ Sử dụng script đa nền tảng tại [boox-optimize.sh](./scripts/boox-opti
    - `--reset-koreader-config`: Ghi đè lại cấu hình chuẩn [settings.reader.lua](./templates/settings.reader.lua) và [defaults.custom.lua](./templates/defaults.custom.lua) (font `Noto Serif` cỡ `23`, độ đậm mực `gamma 25`, giãn dòng `125%`, chạm giữa mở cỡ chữ tránh `BOOX EinkWise`, kéo bôi đen 2+ từ highlight 1 chạm, chạm giữ 1 từ hoặc chạm đoạn highlight mở menu chọn Từ điển/Dịch/Ghi chú tự né chữ).
    - `--refresh-cache`: Tự tải bản KOReader ARM64, từ điển `redphx/tudien` và `Tukks/onyxbooxsync.koplugin` mới nhất từ GitHub.
    - `--disable-gms`: Đóng băng thêm Google Play Services & CH Play cho máy chỉ đọc thuần offline.
-3. **Trích xuất toàn bộ Highlight & Ghi chú ra file Markdown:**
+3. **Chép sách chống trùng & tự động cập nhật Thư viện Boox (không bao giờ bị ẩn sách mới):**
+   ```bash
+   ./scripts/boox-optimize.sh push-book "/duong/dan/sach.epub"
+   # Hoặc chép hàng loạt nhiều cuốn rồi quét lại Thư viện 1 lần:
+   ./scripts/boox-optimize.sh sync-books "/duong/dan/sach1.epub" "/duong/dan/sach2.epub"
+   # Hoặc chỉ kích hoạt quét lại Thư viện Boox:
+   ./scripts/boox-optimize.sh rescan-library
+   ```
+4. **Trích xuất toàn bộ Highlight & Ghi chú ra file Markdown:**
    ```bash
    ./scripts/boox-optimize.sh highlights
    ```

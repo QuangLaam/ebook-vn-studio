@@ -55,11 +55,13 @@ usage() {
 Usage: ${SCRIPT_NAME} <command> [options]
 
 Commands:
-  audit       Chụp X-quang RAM/ZRAM/CPU chỉ đọc & sao lưu cấu hình gốc vào workspace/boox-backups/
-  apply       Tối ưu RAM, dừng NeoReader, cài KOReader + Từ điển Anh-Việt 235k + Dịch Offline + Đồng bộ Thư viện
-  highlights  Trích xuất toàn bộ Highlight & Ghi chú từ các sách trên KOReader ra file Markdown (.md)
-  push-book   Chép file sách (.epub/.pdf) lên Boox, tự xóa đúng cr3cache cũ (giữ nguyên .sdr tiến độ/highlight) & xác thực MD5
-  restore     Khôi phục 100% các gói đã đóng băng và quyền chạy nền về mặc định
+  audit          Chụp X-quang RAM/ZRAM/CPU chỉ đọc & sao lưu cấu hình gốc vào workspace/boox-backups/
+  apply          Tối ưu RAM, dừng NeoReader, cài KOReader + Từ điển Anh-Việt 235k + Dịch Offline + Đồng bộ Thư viện
+  highlights     Trích xuất toàn bộ Highlight & Ghi chú từ các sách trên KOReader ra file Markdown (.md)
+  push-book      Chép file sách (.epub/.pdf) lên Boox (chống trùng MD5, dọn cr3cache cũ, tự quét lại Thư viện Boox)
+  sync-books     Chép hàng loạt nhiều file sách lên Boox (lọc trùng MD5) và tự động quét lại Thư viện Boox 1 lần
+  rescan-library Kích hoạt tự động "Quét lại thư viện" + "Quét bìa sách" trên Boox OS 4.x để sách adb push hiện ngay
+  restore        Khôi phục 100% các gói đã đóng băng và quyền chạy nền về mặc định
 
 Options for 'apply':
   --disable-gms            Đóng băng thêm Google Play Services & CH Play (chỉ dùng khi thuần đọc sách offline)
@@ -249,7 +251,7 @@ run_apply() {
   echo "1. Tab Ứng dụng: Nhấn giữ biểu tượng KOReader, Dịch (Google Translate), và Onyx Sync -> chọn Unfreeze."
   echo "2. Mở app Dịch -> tải gói Tiếng Việt ngoại tuyến (~45MB) và chọn cố định Anh -> Việt trên thẻ nổi."
   echo "3. Tab Thư viện: Nhấn giữ 1 cuốn EPUB -> Mở bằng -> chọn KOReader + tích Đặt làm mặc định."
-  echo "4. Tab Thư viện: Bấm menu ≡ -> Quét (Quét bìa sách), chuyển sang Chế độ Danh sách và sắp xếp theo Thời gian đọc."
+  echo "4. Tab Thư viện: Bấm menu ≡ -> Quét -> Quét lại thư viện (để nạp sách mới) rồi Quét bìa sách; chuyển Chế độ Danh sách và sắp xếp theo Thời gian đọc."
 }
 
 run_highlights() {
@@ -298,6 +300,160 @@ run_restore() {
   echo "Hoàn tất khôi phục trạng thái gốc!"
 }
 
+_boox_dump_ui() {
+  local tmp_xml
+  tmp_xml="$(mktemp /tmp/boox_ui_XXXXXX.xml)"
+  adb shell "uiautomator dump /sdcard/.boox_ui_tmp.xml >/dev/null 2>&1 && cat /sdcard/.boox_ui_tmp.xml && rm -f /sdcard/.boox_ui_tmp.xml" > "$tmp_xml" 2>/dev/null || true
+  printf '%s' "$tmp_xml"
+}
+
+_boox_find_center() {
+  local xml_file="$1"
+  local mode="$2"
+  local pattern="$3"
+  python3 - "$xml_file" "$mode" "$pattern" <<'PY'
+import re, sys, xml.etree.ElementTree as ET
+
+xml_path, mode, pat = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    root = ET.parse(xml_path).getroot()
+except Exception:
+    sys.exit(0)
+
+def center(bounds):
+    m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds or "")
+    if not m:
+        return None
+    x1, y1, x2, y2 = map(int, m.groups())
+    return f"{(x1 + x2) // 2} {(y1 + y2) // 2}"
+
+if mode == "tab_index":
+    idx = int(pat)
+    for node in root.iter("node"):
+        if node.attrib.get("resource-id") == "com.onyx:id/rv_library_tab":
+            children = list(node)
+            if 0 <= idx < len(children):
+                c = center(children[idx].attrib.get("bounds"))
+                if c:
+                    print(c)
+            break
+elif mode == "res_id":
+    for node in root.iter("node"):
+        if node.attrib.get("resource-id") == pat:
+            c = center(node.attrib.get("bounds"))
+            if c:
+                print(c)
+                break
+elif mode == "text_re":
+    rx = re.compile(pat, re.I)
+    for node in root.iter("node"):
+        txt = (node.attrib.get("text") or "").strip()
+        if txt and rx.search(txt):
+            c = center(node.attrib.get("bounds"))
+            if c:
+                print(c)
+                break
+elif mode == "shelf_count":
+    for node in root.iter("node"):
+        txt = (node.attrib.get("text") or "").strip()
+        if "Tổng cộng" in txt or "Total" in txt:
+            print(txt)
+            break
+PY
+}
+
+_boox_tap_match() {
+  local mode="$1"
+  local pattern="$2"
+  local xml coords
+  xml="$(_boox_dump_ui)"
+  coords="$(_boox_find_center "$xml" "$mode" "$pattern")"
+  rm -f "$xml"
+  if [[ -n "$coords" ]]; then
+    adb shell "input tap ${coords}" >/dev/null 2>&1 || true
+    return 0
+  fi
+  return 1
+}
+
+run_rescan_library() {
+  ensure_adb
+  echo "=== Đang kích hoạt tự động Quét lại thư viện & Quét bìa sách trên Boox ==="
+  adb shell "pm enable com.onyx >/dev/null 2>&1 || true; pm enable com.onyx.android.ksync >/dev/null 2>&1 || true; input keyevent KEYCODE_WAKEUP; sleep 0.6; input keyevent KEYCODE_HOME" >/dev/null 2>&1
+  sleep 1.5
+
+  # Đảm bảo đang ở tab Thư viện (Library) ở thanh đáy
+  _boox_tap_match text_re '^(Thư viện|Library)$' || true
+  sleep 1.0
+
+  # Đảm bảo đang ở chế độ Kệ sách (Bookshelf / Scan Mode = icon thứ 2 trong rv_library_tab)
+  local xml before_summary
+  xml="$(_boox_dump_ui)"
+  before_summary="$(_boox_find_center "$xml" shelf_count "")"
+  rm -f "$xml"
+  if [[ "$before_summary" == *"Thư mục"* || "$before_summary" == *"Folder"* ]]; then
+    _boox_tap_match tab_index 1 || true
+    sleep 1.5
+    xml="$(_boox_dump_ui)"
+    before_summary="$(_boox_find_center "$xml" shelf_count "")"
+    rm -f "$xml"
+    # Nếu lần chạm đầu chỉ đánh thức màn hình (OnyxPowerManager idle wakeup), chạm lại lần 2
+    if [[ "$before_summary" == *"Thư mục"* || "$before_summary" == *"Folder"* ]]; then
+      _boox_tap_match tab_index 1 || true
+      sleep 1.5
+      xml="$(_boox_dump_ui)"
+      before_summary="$(_boox_find_center "$xml" shelf_count "")"
+      rm -f "$xml"
+    fi
+  fi
+  echo "  -> Trước khi quét: ${before_summary:-Chưa đọc được số lượng}"
+
+  # Mở menu ≡ -> Quét -> Quét lại thư viện -> OK (đọc logcat để xác nhận sách mới vào DB)
+  adb shell "logcat -c" >/dev/null 2>&1 || true
+  if ! _boox_tap_match res_id "com.onyx:id/icon_more"; then
+    echo "CẢNH BÁO: Không tìm thấy nút menu ≡ trên Thư viện Boox (hãy mở khóa màn hình Boox rồi chạy lại rescan-library)."
+    return 1
+  fi
+  sleep 1.2
+  if ! _boox_tap_match text_re '^(Quét|Scan)$'; then
+    adb shell "input keyevent KEYCODE_BACK" >/dev/null 2>&1 || true
+    echo "CẢNH BÁO: Không thấy mục Quét trong menu (có thể Thư viện đang ở chế độ Thư mục)."
+    return 1
+  fi
+  sleep 1.2
+  if ! _boox_tap_match text_re '^(Quét lại thư viện|Scan Books|Rescan Library)$'; then
+    adb shell "input keyevent KEYCODE_BACK" >/dev/null 2>&1 || true
+    echo "CẢNH BÁO: Không thấy nút Quét lại thư viện."
+    return 1
+  fi
+  sleep 1.2
+  _boox_tap_match text_re '^(OK|Xác nhận|Confirm)$' || true
+  sleep 6
+
+  local indexed_books
+  indexed_books="$(adb shell "logcat -d | grep 'LibraryRebuildAction.*newFilePath'" 2>/dev/null | tr -d '\r' || true)"
+  if [[ -n "$indexed_books" ]]; then
+    echo "  -> Đã nạp sách mới vào Thư viện Boox:"
+    printf '%s\n' "$indexed_books" | sed -E 's/.*newFilePath = /     + /'
+  fi
+
+  # Quét bìa sách để bung ảnh bìa cho các sách mới nạp
+  if _boox_tap_match res_id "com.onyx:id/icon_more"; then
+    sleep 1.0
+    if _boox_tap_match text_re '^(Quét|Scan)$'; then
+      sleep 1.0
+      _boox_tap_match text_re '^(Quét bìa sách|Scan Book Covers)$' || true
+      sleep 3
+    fi
+  fi
+
+  xml="$(_boox_dump_ui)"
+  local after_summary
+  after_summary="$(_boox_find_center "$xml" shelf_count "")"
+  rm -f "$xml"
+  echo "  -> Sau khi quét:  ${after_summary:-Hoàn tất}"
+}
+
 run_push_book() {
   ensure_adb
   local local_file="${1:-}"
@@ -308,12 +464,36 @@ run_push_book() {
   shift || true
   local dest_name
   dest_name="$(basename "$local_file")"
+  local do_rescan=1
+  local force_push=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --dest-name) dest_name="${2:-$dest_name}"; shift 2 ;;
+      --no-rescan) do_rescan=0; shift ;;
+      --force)     force_push=1; shift ;;
       *) echo "Cảnh báo: Bỏ qua tham số không xác định $1"; shift ;;
     esac
   done
+
+  local local_md5
+  if command -v md5 >/dev/null 2>&1; then
+    local_md5="$(md5 -q "$local_file")"
+  else
+    local_md5="$(md5sum "$local_file" | awk '{print $1}')"
+  fi
+
+  # Chống chép trùng theo MD5 trên toàn bộ /sdcard/Books (trừ khi truyền --force)
+  if [[ "$force_push" == "0" ]]; then
+    local dup_match
+    dup_match="$(adb shell "md5sum /sdcard/Books/*.epub /sdcard/Books/*.pdf 2>/dev/null" | tr -d '\r' | awk -v m="$local_md5" '$1 == m { $1=""; sub(/^ +/, ""); print; exit }')"
+    if [[ -n "$dup_match" ]]; then
+      echo "SKIP (ĐÃ TỒN TẠI, MD5=${local_md5}): ${dup_match}"
+      if [[ "$do_rescan" == "1" ]]; then
+        run_rescan_library
+      fi
+      return 0
+    fi
+  fi
 
   local ext="${dest_name##*.}"
   local stem="${dest_name%.*}"
@@ -331,12 +511,7 @@ run_push_book() {
   echo "=== Đang chép sách lên Boox: ${remote_path} ==="
   adb push "$local_file" "$remote_path"
 
-  local local_md5 remote_md5
-  if command -v md5 >/dev/null 2>&1; then
-    local_md5="$(md5 -q "$local_file")"
-  else
-    local_md5="$(md5sum "$local_file" | awk '{print $1}')"
-  fi
+  local remote_md5
   remote_md5="$(adb shell "md5sum \"${remote_path}\"" | awk '{print $1}' | tr -d '\r')"
 
   if [[ -z "$remote_md5" || "$local_md5" != "$remote_md5" ]]; then
@@ -344,16 +519,35 @@ run_push_book() {
     exit 1
   fi
   echo "OK: Đã chép thành công & xác thực MD5 (${local_md5}) -> ${remote_path}"
+
+  if [[ "$do_rescan" == "1" ]]; then
+    run_rescan_library
+  fi
+}
+
+run_sync_books() {
+  ensure_adb
+  if [[ $# -eq 0 ]]; then
+    echo "LỖI: Cần truyền ít nhất 1 file sách (.epub/.pdf). Ví dụ: ${SCRIPT_NAME} sync-books book1.epub book2.epub"
+    exit 1
+  fi
+  local f
+  for f in "$@"; do
+    run_push_book "$f" --no-rescan
+  done
+  run_rescan_library
 }
 
 cmd="${1:-}"
 shift || true
 case "$cmd" in
-  audit)      run_audit ;;
-  apply)      run_apply "$@" ;;
-  highlights) run_highlights "$@" ;;
-  push-book)  run_push_book "$@" ;;
-  restore)    run_restore ;;
-  -h|--help|"") usage ;;
+  audit)          run_audit ;;
+  apply)          run_apply "$@" ;;
+  highlights)     run_highlights "$@" ;;
+  push-book)      run_push_book "$@" ;;
+  sync-books)     run_sync_books "$@" ;;
+  rescan-library) run_rescan_library ;;
+  restore)        run_restore ;;
+  -h|--help|"")   usage ;;
   *) echo "Lệnh không hợp lệ: $cmd"; usage; exit 1 ;;
 esac
