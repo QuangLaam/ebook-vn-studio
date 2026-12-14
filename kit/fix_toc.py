@@ -242,6 +242,7 @@ def inspect_and_repair_toc(epub_path: str, repair_broken_anchors: bool = False) 
     if repair_broken_anchors and updated:
         shutil.move(tmp_path, epub_path)
 
+    degraded_anchors = list(repaired_ncx) + list(repaired_html_links)
     return {
         "epub": epub_path,
         "ncx_files": len(ncx_paths),
@@ -249,6 +250,8 @@ def inspect_and_repair_toc(epub_path: str, repair_broken_anchors: bool = False) 
         "broken_html_links": broken_html_links,
         "repaired_ncx": repaired_ncx,
         "repaired_html_links": repaired_html_links,
+        "degraded_anchors_count": len(degraded_anchors),
+        "degraded_anchors": degraded_anchors[:20],
         "rebuilt_nav_toc": rebuilt_nav_toc,
         "passed": len(broken_ncx) == 0 and len(broken_html_links) == 0,
     }

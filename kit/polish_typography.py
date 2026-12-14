@@ -16,6 +16,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from kit.code_guard import is_code_element
 from kit.security import XHTML_NS, localname, parse_xml_safe, sanitize_xhtml_tree, validate_zip_members
 from kit.vi_linguistics import DEFAULT_TONE_STYLE, inspect_epub_embedded_fonts, normalize_tone_style
 
@@ -39,7 +40,7 @@ EDITORIAL_MARKER_V1 = "/* Editorial Vietnamese Ebook Typography */"
 HARDCODED_FG_BLACK = frozenset({"#000", "#000000", "#111", "#111111", "#222", "#222222", "black", "rgb(0,0,0)", "rgb(0, 0, 0)"})
 HARDCODED_BG_WHITE = frozenset({"#fff", "#ffffff", "white", "rgb(255,255,255)", "rgb(255, 255, 255)"})
 COLOR_CLEAN_TAGS = frozenset({"body", "div", "p", "span", "li", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6", "td", "th"})
-SKIP_MICRO_TAGS = frozenset({"script", "style", "pre", "code", "svg"})
+SKIP_MICRO_TAGS = frozenset({"script", "style", "pre", "code", "samp", "kbd", "var", "tt", "svg"})
 
 
 def detect_book_profile(html_trees: list) -> str:
@@ -81,8 +82,103 @@ def detect_book_profile(html_trees: list) -> str:
     return "nonfiction"
 
 
-def build_editorial_css(resolved_profile: str) -> str:
+def build_editorial_css(resolved_profile: str, preserve_publisher_layout: bool = False) -> str:
     """Build Design 101 editorial Vietnamese CSS tuned for Apple Books and E-ink readers."""
+    if preserve_publisher_layout:
+        return f"""
+{EDITORIAL_MARKER_V2}
+/* Profile: {resolved_profile} (publisher-structured) */
+body, body.calibre {{
+  line-height: 1.65;
+  widows: 2;
+  orphans: 2;
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}}
+h1, h2, h3, h4, h5, h6, p, li, a {{
+  overflow-wrap: anywhere;
+  word-wrap: break-word;
+}}
+[hidden], nav[hidden], nav.guidelist {{
+  display: none !important;
+}}
+h1, h2, h3, h4, h5, h6 {{
+  line-height: 1.32;
+  text-wrap: balance;
+  page-break-after: avoid;
+  break-after: avoid;
+}}
+p.body-para, body p:not([class]) {{
+  line-height: 1.65;
+  margin: 0 0 0.72em 0;
+}}
+figure, .figure-block {{
+  page-break-inside: avoid;
+  break-inside: avoid;
+}}
+figcaption, figcaption p, p.caption {{
+  font-size: 0.86em;
+  line-height: 1.45;
+  opacity: 0.85;
+}}
+table {{
+  border-collapse: collapse;
+  width: 100%;
+  margin: 1em 0;
+  font-size: 0.92em;
+}}
+th, td {{
+  border: 1px solid rgba(127, 127, 127, 0.28);
+  padding: 0.4em 0.55em;
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
+}}
+nav#toc ol, nav[role="doc-toc"] ol, ol.toc-root, ol.toc-sublist {{
+  list-style: none !important;
+  margin: 0 !important;
+  padding-left: 0 !important;
+}}
+ol.toc-sublist, nav#toc ol ol {{
+  padding-left: 1.15em !important;
+  margin-top: 0.18em !important;
+}}
+nav#toc a, ol.toc-root a {{
+  text-decoration: none !important;
+  color: inherit !important;
+}}
+blockquote, blockquote p, th, td, td p, th p, p.callout-box {{
+  text-align: left !important;
+  hyphens: none !important;
+  -webkit-hyphens: none !important;
+}}
+body p u, body li u, body blockquote u {{
+  text-decoration: none !important;
+  font-style: italic;
+}}
+body p:not(.heading_s4a), body li, body blockquote {{
+  text-transform: none;
+  letter-spacing: normal;
+}}
+pre {{
+  white-space: pre-wrap !important;
+  word-break: break-word;
+  font-family: monospace;
+  font-size: 0.88em;
+  line-height: 1.45;
+  margin: 0.9em 0;
+  padding: 0.65em 0.85em;
+  border-left: 3px solid currentColor;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}}
+code, samp, kbd, var, tt {{
+  font-family: monospace;
+  font-size: 0.92em;
+}}
+{EDITORIAL_END_MARKER_V2}
+"""
+
     if resolved_profile == "fiction":
         rhythm_css = """
 p.body-para,
@@ -110,9 +206,6 @@ body p:not([class*="toc"]):not([class*="list-"]):not([class*="callout"]):not([cl
 /* Profile: {resolved_profile} */
 body, body.calibre {{
   line-height: 1.65;
-  max-width: 38em;
-  margin: 0 auto;
-  padding: 0 0.4em;
   widows: 2;
   orphans: 2;
   overflow-wrap: anywhere;
@@ -312,6 +405,22 @@ body p:not(.heading_s4a), body li, body blockquote {{
   text-transform: none;
   letter-spacing: normal;
 }}
+pre {{
+  white-space: pre-wrap !important;
+  word-break: break-word;
+  font-family: monospace;
+  font-size: 0.88em;
+  line-height: 1.45;
+  margin: 0.9em 0;
+  padding: 0.65em 0.85em;
+  border-left: 3px solid currentColor;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}}
+code, samp, kbd, var, tt {{
+  font-family: monospace;
+  font-size: 0.92em;
+}}
 {EDITORIAL_END_MARKER_V2}
 """
 
@@ -391,6 +500,8 @@ def polish_vi_microtypography(
         is_bilingual = _is_bilingual_document(body)
 
     def should_skip(el) -> bool:
+        if is_code_element(el):
+            return True
         cur = el
         while cur is not None:
             if isinstance(cur.tag, str) and localname(cur).lower() in SKIP_MICRO_TAGS:
@@ -601,7 +712,7 @@ def fix_mid_br(body, is_glossary_page: bool = False) -> int:
     in_glossary = False
     for p in list(body.iter(f"{{{XHTML_NS}}}p")):
         cls = p.get("class", "")
-        if "toc-item" in cls:
+        if "toc-item" in cls or is_code_element(p):
             continue
         txt = "".join(p.itertext()).strip()
         if is_glossary_page and "Bảng chữ cái các thuật ngữ" in txt:
@@ -721,6 +832,8 @@ def merge_split_paragraphs(body) -> int:
             or p0.get("lang") != p1.get("lang")
             or any(isinstance(c.tag, str) and localname(c) == "img" for c in p0.iter())
             or any(isinstance(c.tag, str) and localname(c) == "img" for c in p1.iter())
+            or is_code_element(p0)
+            or is_code_element(p1)
         ):
             i += 1
             continue
@@ -772,6 +885,8 @@ def split_lists_and_glossary(body, is_glossary_page: bool = False) -> int:
         if cls in ("toc-item", "heading_s4c"):
             continue
         if p.get("lang") != "vi":
+            continue
+        if is_code_element(p):
             continue
         if any(isinstance(c.tag, str) and localname(c) == "img" for c in p.iter()):
             continue
@@ -848,6 +963,8 @@ def style_subheadings_and_callouts(body, is_glossary_page: bool = False) -> dict
         if cls in ("toc-item", "heading_s4c", "list-bullet", "list-subbullet", "glossary-item"):
             continue
         if el.get("lang") != "vi":
+            continue
+        if is_code_element(el):
             continue
         if any(isinstance(c.tag, str) and localname(c) == "img" for c in el.iter()):
             el.set("class", "body-para")
@@ -1202,11 +1319,11 @@ def polish_epub(
 
         resolved_profile = detect_book_profile(list(parsed_html.values())) if profile == "auto" else profile
         summary["resolved_profile"] = resolved_profile
-        editorial_css = build_editorial_css(resolved_profile)
 
         retail_structured = _is_structured_retail_epub(list(parsed_html.values()))
         summary["retail_structured"] = retail_structured
         skip_pdf_reflow = css_only or retail_structured
+        editorial_css = build_editorial_css(resolved_profile, preserve_publisher_layout=skip_pdf_reflow)
 
         if source_path:
             restored = restore_flattened_lists(parsed_html, source_path)

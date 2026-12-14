@@ -73,6 +73,54 @@ def load_glossary_bank(bank_path: str) -> list[tuple[str, str]]:
     return pairs
 
 
+def load_keep_en_terms(path: str | None) -> list[str]:
+    """Load English terms to keep verbatim from a 1-line-per-term or 2-line Bookfere glossary file."""
+    if not path or not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        raw = f.read().strip().lstrip("\ufeff")
+    if not raw:
+        return []
+    terms: list[str] = []
+    seen: set[str] = set()
+    for block in re.split(r"\n{2,}", raw):
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        if not lines:
+            continue
+        if len(lines) == 2 and lines[0] == lines[1]:
+            cands = [lines[0]]
+        else:
+            cands = lines
+        for cand in cands:
+            if cand not in seen:
+                seen.add(cand)
+                terms.append(cand)
+    return terms
+
+
+def _has_word_boundary_collision(term: str, full_text: str) -> tuple[bool, int, int]:
+    """Detect whether Calibre's naive str.replace() would match inside a larger word."""
+    naive_hits = full_text.count(term)
+    if naive_hits == 0:
+        return False, 0, 0
+    boundary_hits = len(re.findall(rf"(?<!\w){re.escape(term)}(?!\w)", full_text))
+    return (naive_hits > boundary_hits), naive_hits, boundary_hits
+
+
+def _is_semantically_sane_pack_pair(en: str, vi: str) -> tuple[bool, str | None]:
+    """Catch malformed or broken domain-pack mappings before they enter glossary.txt."""
+    en_s = en.strip()
+    vi_s = vi.strip()
+    if not en_s or not vi_s:
+        return False, "empty_term_or_translation"
+    if len(re.findall(r"[^\W_]", vi_s)) < 2:
+        return False, "non_lexical_translation"
+    # Catch broken template fragments like "user story" -> "là người dùng"
+    if len(en_s.split()) >= 2 and re.match(r"^là\s+\S+", vi_s, flags=re.IGNORECASE):
+        return False, "copula_fragment_translation"
+    return True, None
+
+
 def _is_safe_substring_term(term: str) -> bool:
     """Guard against Calibre Glossary.replace() substring collisions."""
     if len(term) < 6:
@@ -185,16 +233,51 @@ def build_glossary(
     min_count: int = 3,
     domain_bank_path: str | None = DEFAULT_DOMAIN_BANK,
     extra_glossary_path: str | None = None,
+    keep_en_path: str | None = None,
+    policy: str = "translate",
     include_proper_nouns: bool = False,
     domains: str = "auto",
     tone_style: str = DEFAULT_TONE_STYLE,
 ) -> dict:
     full_text, prose_text, headings = _extract_book_texts(epub_path)
 
-    # 1. Match curated English -> Vietnamese pairs that actually occur in this book
+    # 1. Match curated English -> Vietnamese pairs and explicit keep_en locks
     matched_entries: list[dict] = []
     seen_src: set[str] = set()
+    keep_en_lower: set[str] = set()
+    prompt_only_keep_en: list[dict] = []
+    collision_quarantined: list[dict] = []
+    pack_sanity_rejected: list[dict] = []
     unsafe_skipped = 0
+
+    for term in load_keep_en_terms(keep_en_path):
+        keep_en_lower.add(term.lower())
+        collides, naive_hits, boundary_hits = _has_word_boundary_collision(term, full_text)
+        if boundary_hits == 0 and naive_hits == 0:
+            continue
+        if not _is_safe_substring_term(term) or collides:
+            prompt_only_keep_en.append({
+                "term": term,
+                "boundary_hits": boundary_hits,
+                "reason": "word_boundary_collision" if collides else "short_or_ambiguous_token",
+            })
+            if collides:
+                collision_quarantined.append({
+                    "term": term,
+                    "source": "keep_en",
+                    "naive_hits": naive_hits,
+                    "boundary_hits": boundary_hits,
+                })
+            continue
+        if term not in seen_src:
+            seen_src.add(term)
+            matched_entries.append({
+                "term": term,
+                "translation": term,
+                "count": boundary_hits,
+                "source": "keep_en",
+                "policy": "keep_en",
+            })
 
     candidates: list[tuple[str, str, str]] = []
     for bank_path, source_kind in ((extra_glossary_path, "extra"), (domain_bank_path, "domain")):
@@ -207,19 +290,37 @@ def build_glossary(
     for src, dst, source_kind in candidates:
         if src in seen_src:
             continue
+        if src.lower() in keep_en_lower and src != dst:
+            continue
+        if str(source_kind).startswith("pack:"):
+            sane, reason = _is_semantically_sane_pack_pair(src, dst)
+            if not sane:
+                pack_sanity_rejected.append({"term": src, "translation": dst, "source": source_kind, "reason": reason})
+                continue
         if not _is_safe_substring_term(src):
             unsafe_skipped += 1
             continue
-        cnt = full_text.count(src)
-        if cnt > 0:
-            seen_src.add(src)
-            norm_dst, _ = normalize_tone_style(dst, style=tone_style)
-            matched_entries.append({
+        collides, naive_hits, boundary_hits = _has_word_boundary_collision(src, full_text)
+        if naive_hits == 0:
+            continue
+        if collides:
+            collision_quarantined.append({
                 "term": src,
-                "translation": norm_dst,
-                "count": cnt,
                 "source": source_kind,
+                "naive_hits": naive_hits,
+                "boundary_hits": boundary_hits,
             })
+            continue
+        seen_src.add(src)
+        norm_dst, _ = normalize_tone_style(dst, style=tone_style)
+        entry_policy = "keep_en" if src == norm_dst else policy
+        matched_entries.append({
+            "term": src,
+            "translation": norm_dst,
+            "count": boundary_hits,
+            "source": source_kind,
+            "policy": entry_policy,
+        })
 
     # 2. Scan body prose ONLY for recurring proper-noun candidates (never auto-freeze headings)
     phrase_counts: Counter[str] = Counter()
@@ -275,14 +376,20 @@ def build_glossary(
     return {
         "epub": epub_path,
         "domain_bank": domain_bank_path,
+        "policy": policy,
         "tone_style": tone_style,
         "activated_domain_packs": activated_packs,
+        "matched_keep_en_count": sum(1 for e in matched_entries if e["source"] == "keep_en"),
         "matched_domain_count": sum(1 for e in matched_entries if e["source"] == "domain"),
         "matched_extra_count": sum(1 for e in matched_entries if e["source"] == "extra"),
         "matched_pack_count": sum(1 for e in matched_entries if str(e["source"]).startswith("pack:")),
         "active_entries_count": len(active_entries),
         "review_candidates_count": len(review_candidates),
         "unsafe_skipped": unsafe_skipped,
+        "collision_quarantined_count": len(collision_quarantined),
+        "collision_quarantined": collision_quarantined[:20],
+        "prompt_only_keep_en": prompt_only_keep_en[:30],
+        "pack_sanity_rejected": pack_sanity_rejected[:20],
         "clutter_warnings": clutter_warnings,
         "entries": active_entries,
         "review_candidates": review_candidates,
@@ -310,6 +417,17 @@ def main():
     )
     parser.add_argument("--no-domain-bank", action="store_true", help="Disable merging domain glossary bank.")
     parser.add_argument("--extra", default=None, help="Optional book-specific custom glossary file to merge first.")
+    parser.add_argument(
+        "--keep-en",
+        default=None,
+        help="Optional file listing specialized English terms/practices to preserve verbatim in English.",
+    )
+    parser.add_argument(
+        "--policy",
+        choices=("translate", "keep_en_technical", "bilingual_first_use"),
+        default="translate",
+        help="Terminology policy metadata for glossary generation (default: translate).",
+    )
     parser.add_argument(
         "--include-proper-nouns",
         action="store_true",
@@ -340,6 +458,8 @@ def main():
         min_count=args.min_count,
         domain_bank_path=None if args.no_domain_bank else args.domain_bank,
         extra_glossary_path=args.extra,
+        keep_en_path=args.keep_en,
+        policy=args.policy,
         include_proper_nouns=args.include_proper_nouns,
         domains=args.domains,
         tone_style=args.tone_style,

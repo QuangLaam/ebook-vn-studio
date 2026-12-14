@@ -15,15 +15,19 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from kit.pdf_intake import inspect_pdf_intake
 from kit.security import XHTML_NS, localname, parse_xml_safe, validate_zip_members
 
 EBOOK_CONVERT = "/Applications/calibre.app/Contents/MacOS/ebook-convert"
 NS_X = {"x": XHTML_NS}
 NCX_NS = "http://www.daisy.org/z3986/2005/ncx/"
-LEAF_BLOCKS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "figcaption"})
+LEAF_BLOCKS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "figcaption", "pre"})
 CONTAINER_BLOCKS = frozenset({"li", "blockquote", "td", "th", "dd", "dt", "ul", "ol"})
 ALL_BLOCK_TAGS = LEAF_BLOCKS | CONTAINER_BLOCKS
 SKIP_SUBTREE_TAGS = frozenset({"script", "style", "svg", "nav"})
+INLINE_CODE_TAGS = frozenset({"code", "samp", "kbd", "var", "tt"})
+CODE_CLASS_HINTS = ("code", "listing", "source", "program", "monospace", "console", "terminal")
+WATERMARK_LEAK_RE = re.compile(r"member\s+copy|not\s+for\s+distribution|a®\s*m\b", re.IGNORECASE)
 
 
 def _percent_decode(text: str) -> str:
@@ -188,7 +192,11 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
     total_blocks = 0
     total_headings = 0
     total_imgs = 0
+    real_imgs = 0
     total_tables = 0
+    total_code_blocks = 0
+    total_inline_code = 0
+    watermark_leaks = 0
     total_questions = 0
     total_exclamations = 0
     long_prose_count = 0
@@ -196,6 +204,7 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
     with zipfile.ZipFile(epub_path, "r") as zf:
         validate_zip_members(zf)
         namelist = set(zf.namelist())
+        zip_sizes = {info.filename: info.file_size for info in zf.infolist()}
         spine_files, ncx_files = _resolve_spine_and_ncx(zf, namelist)
         toc_entries = _extract_toc(zf, ncx_files, spine_files)
 
@@ -215,11 +224,36 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
             ch_close_q = 0
             toc_items_in_file = 0
             seq_candidates = []
+            fdir = posixpath.dirname(fname)
 
-            ch_imgs = sum(1 for el in body.iter() if isinstance(el.tag, str) and localname(el) in ("img", "image"))
-            ch_tables = sum(1 for el in body.iter() if isinstance(el.tag, str) and localname(el) == "table")
+            ch_imgs = 0
+            ch_real_imgs = 0
+            for el in body.iter():
+                if not isinstance(el.tag, str):
+                    continue
+                lname = localname(el).lower()
+                if lname in ("img", "image"):
+                    ch_imgs += 1
+                    src_attr = (
+                        el.get("src")
+                        or el.get("{http://www.w3.org/1999/xlink}href")
+                        or el.get("href")
+                        or ""
+                    ).strip()
+                    if src_attr:
+                        resolved = posixpath.normpath(posixpath.join(fdir, _percent_decode(src_attr))) if fdir else posixpath.normpath(_percent_decode(src_attr))
+                        if zip_sizes.get(resolved, 0) >= 1500:
+                            ch_real_imgs += 1
+                    else:
+                        ch_real_imgs += 1
+                elif lname == "table":
+                    total_tables += 1
+                elif lname == "pre":
+                    total_code_blocks += 1
+                elif lname in INLINE_CODE_TAGS:
+                    total_inline_code += 1
             total_imgs += ch_imgs
-            total_tables += ch_tables
+            real_imgs += ch_real_imgs
 
             b_idx = 0
             for tag, el in blocks:
@@ -232,6 +266,12 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
                 cls = (el.get("class") or "").lower()
                 if "toc-" in cls:
                     toc_items_in_file += 1
+                is_code_blk = tag == "pre" or any(h in cls for h in CODE_CLASS_HINTS)
+                if tag == "p" and is_code_blk:
+                    total_code_blocks += 1
+
+                if WATERMARK_LEAK_RE.search(txt):
+                    watermark_leaks += len(WATERMARK_LEAK_RE.findall(txt))
 
                 ch_blocks += 1
                 total_blocks += 1
@@ -243,10 +283,11 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
                 if tag in ("h1", "h2", "h3", "h4", "h5", "h6") or "heading" in cls or "subheading" in cls:
                     total_headings += 1
 
-                total_questions += txt.count("?")
-                total_exclamations += txt.count("!")
-                ch_open_q += txt.count("“")
-                ch_close_q += txt.count("”")
+                if not is_code_blk:
+                    total_questions += txt.count("?")
+                    total_exclamations += txt.count("!")
+                    ch_open_q += txt.count("“")
+                    ch_close_q += txt.count("”")
 
                 for y in re.findall(r"\b(?:18|19|20)\d{2}\b", txt):
                     years_and_pcts.add(y)
@@ -254,10 +295,10 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
                     years_and_pcts.add(re.sub(r"\s+", "", pct).replace(",", "."))
 
                 m_seq = re.match(r"^(\d{1,2})\.\s+\S", txt)
-                if m_seq and "toc-" not in cls:
+                if m_seq and "toc-" not in cls and not is_code_blk:
                     seq_candidates.append((b_idx, int(m_seq.group(1))))
 
-                if role == "translated" and tag == "p" and t_len >= 120:
+                if role == "translated" and tag == "p" and t_len >= 120 and not is_code_blk:
                     if not any(k in cls for k in ("toc", "heading", "subheading", "list-", "caption", "glossary")):
                         if not re.search(r"https?://\S+$", txt):
                             long_prose_count += 1
@@ -297,7 +338,11 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
         "total_blocks": total_blocks,
         "total_headings": total_headings,
         "img_count": total_imgs,
+        "real_img_count": real_imgs,
         "table_count": total_tables,
+        "code_block_count": total_code_blocks,
+        "inline_code_count": total_inline_code,
+        "watermark_leaks": watermark_leaks,
         "question_marks": total_questions,
         "exclamation_marks": total_exclamations,
         "years_and_pcts_set": years_and_pcts,
@@ -352,8 +397,10 @@ def compare_books(source_path: str, translated_path: str, mode: str = "only") ->
 
     converted_tmp_dir = None
     src_epub = source_path
+    pdf_intake = None
     try:
         if source_path.lower().endswith(".pdf"):
+            pdf_intake = inspect_pdf_intake(source_path)
             if not os.path.exists(EBOOK_CONVERT):
                 raise FileNotFoundError(f"Calibre ebook-convert not found at {EBOOK_CONVERT}")
             converted_tmp_dir = tempfile.TemporaryDirectory(prefix="ebook_vn_src_")
@@ -390,11 +437,30 @@ def compare_books(source_path: str, translated_path: str, mode: str = "only") ->
     # 2. Flow & paragraph completeness
     book_char_ratio = round(trn["total_chars"] / max(1, src["total_chars"]), 3)
     truncated_chapters, bloated_chapters = _compute_segment_flow(src, trn)
+    img_retention_ok = True if src["img_count"] < 3 else (trn["img_count"] >= max(1, int(src["img_count"] * 0.80)))
     flow_ok = (
         0.65 <= book_char_ratio <= 1.85
         and len(truncated_chapters) == 0
-        and (src["img_count"] < 3 or trn["img_count"] > 0)
+        and img_retention_ok
     )
+
+    # 2b. Structural, Visual & Table fidelity (independent of ebook-convert when source is PDF)
+    pdf_expected_figs = (pdf_intake or {}).get("expected_visual_figures", 0) if (pdf_intake or {}).get("available") else 0
+    pdf_expected_tables = (pdf_intake or {}).get("expected_tables", 0) if (pdf_intake or {}).get("available") else 0
+    pdf_wm_pages = (pdf_intake or {}).get("watermark_pages", 0) if (pdf_intake or {}).get("available") else 0
+
+    expected_tables = max(src["table_count"], pdf_expected_tables)
+    table_retention_ok = True if expected_tables < 3 else (trn["table_count"] >= max(1, int(expected_tables * 0.70)))
+    pdf_visual_ok = True if pdf_expected_figs < 5 else (trn["real_img_count"] >= max(1, int(pdf_expected_figs * 0.60)))
+    watermark_clean_ok = True if pdf_wm_pages < 5 else (trn["watermark_leaks"] < 5)
+
+    inline_code_ratio = (
+        round(trn["inline_code_count"] / src["inline_code_count"], 3)
+        if src["inline_code_count"] > 0
+        else 1.0
+    )
+    inline_code_warning = src["inline_code_count"] >= 20 and inline_code_ratio < 0.25
+    structural_ok = img_retention_ok and table_retention_ok and pdf_visual_ok and watermark_clean_ok
 
     # 3. Numbering & numeric parity
     src_nums = src["years_and_pcts_set"]
@@ -426,8 +492,28 @@ def compare_books(source_path: str, translated_path: str, mode: str = "only") ->
             "translated_blocks": trn["total_blocks"],
             "source_images": src["img_count"],
             "translated_images": trn["img_count"],
+            "translated_real_images": trn["real_img_count"],
             "truncated_chapters": truncated_chapters[:5],
             "bloated_chapters": bloated_chapters[:5],
+        },
+        "structural_and_media_fidelity": {
+            "ok": structural_ok,
+            "img_retention_ok": img_retention_ok,
+            "pdf_visual_ok": pdf_visual_ok,
+            "pdf_expected_visual_figures": pdf_expected_figs,
+            "translated_real_images": trn["real_img_count"],
+            "table_retention_ok": table_retention_ok,
+            "source_tables": src["table_count"],
+            "pdf_expected_tables": pdf_expected_tables,
+            "translated_tables": trn["table_count"],
+            "watermark_clean_ok": watermark_clean_ok,
+            "translated_watermark_leaks": trn["watermark_leaks"],
+            "source_code_blocks": src["code_block_count"],
+            "translated_code_blocks": trn["code_block_count"],
+            "source_inline_code_tags": src["inline_code_count"],
+            "translated_inline_code_tags": trn["inline_code_count"],
+            "inline_code_ratio": inline_code_ratio,
+            "inline_code_warning": inline_code_warning,
         },
         "numbering_and_data_parity": {
             "ok": numbering_ok,
@@ -450,13 +536,16 @@ def compare_books(source_path: str, translated_path: str, mode: str = "only") ->
         },
     }
 
-    return {
+    out = {
         "source": source_path,
         "translated": translated_path,
         "mode": mode,
         "checks": checks,
         "passed": all(c["ok"] for c in checks.values()),
     }
+    if pdf_intake is not None:
+        out["pdf_intake"] = pdf_intake
+    return out
 
 
 def main():

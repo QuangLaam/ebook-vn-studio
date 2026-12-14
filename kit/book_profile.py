@@ -22,6 +22,12 @@ from kit.extract_glossary import COMMON_STARTERS, NON_PROPER_TITLE_WORDS, select
 from kit.security import localname, parse_xml_safe, validate_zip_members
 
 VOICE_PRESETS = {
+    "technical_standard": {
+        "label": "Technical Standard / Reference Specification",
+        "tone": "Authoritative, precise, neutral, objective Vietnamese technical prose; never casual, chatty, or witty.",
+        "pronouns": 'Use impersonal, subjectless Vietnamese or inclusive "chúng ta" consistently; avoid casual "tôi"/"bạn".',
+        "extra": "Preserve definitions, inputs/outputs, tables, formulas, and code verbatim; never flatten technical precision.",
+    },
     "nonfiction_practical": {
         "label": "Non-fiction / Practical Guide",
         "tone": "Clear, engaging, approachable, occasionally witty; avoid stiff academic jargon or robotic translationese.",
@@ -53,6 +59,29 @@ VOICE_PRESETS = {
         "extra": "Respect sentence cadence, atmosphere, and stylistic restraint.",
     },
 }
+
+
+TERMINOLOGY_POLICIES = {
+    "translate": "Translate domain concepts into natural, consistent Vietnamese; add original English in parentheses only on first mention when genuinely helpful.",
+    "keep_en_technical": "KEEP established English domain terms, frameworks, knowledge areas, techniques, and applied practices verbatim in English; translate only surrounding prose into natural Vietnamese.",
+    "bilingual_first_use": "On first mention per section, write Vietnamese followed by the original English term in parentheses; thereafter use consistent clean Vietnamese (keep standard acronyms and code identifiers in English).",
+}
+
+STANDARD_TITLE_HINTS = (
+    "babok",
+    "pmbok",
+    "swebok",
+    "dmbok",
+    "body of knowledge",
+    "specification",
+    "reference manual",
+    "standard",
+    "iso ",
+    "ieee ",
+    "rfc ",
+    "iiba",
+    "methodology",
+)
 
 
 def _sanitize_meta(val: str | None, max_len: int = 72) -> str:
@@ -95,6 +124,7 @@ def analyze_book_profile(
     voice_override: str | None = None,
     pronouns_override: str | None = None,
     extra_note: str | None = None,
+    term_policy: str = "auto",
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"Source EPUB not found: {epub_path}")
@@ -181,11 +211,18 @@ def analyze_book_profile(
 
     # Deterministic genre & voice classification
     title_low = title.lower()
+    author_low = author.lower()
+    is_technical_standard = (
+        any(k in title_low or k in author_low for k in STANDARD_TITLE_HINTS)
+        or (third_ratio >= 0.70 and second_ratio < 0.12 and heading_ratio >= 0.03)
+    )
     is_dummies_or_guide = any(
         k in title_low for k in ("for dummies", "handbook", "playbook", "guide", "how to", "skills", "prompts", "principles")
     )
     if genre_override and genre_override in VOICE_PRESETS:
         detected_genre = genre_override
+    elif is_technical_standard:
+        detected_genre = "technical_standard"
     elif is_dummies_or_guide or (list_ratio >= 0.08 and second_ratio >= 0.20) or (practical_ratio >= 0.06 and second_ratio >= 0.15):
         detected_genre = "nonfiction_practical"
     elif heading_ratio >= 0.045 or list_ratio >= 0.06:
@@ -202,12 +239,19 @@ def analyze_book_profile(
     else:
         detected_genre = "fiction_literary" if third_ratio >= 0.45 else "nonfiction_practical"
 
+    resolved_term_policy = (
+        term_policy
+        if term_policy in TERMINOLOGY_POLICIES
+        else ("keep_en_technical" if detected_genre == "technical_standard" else "translate")
+    )
+
     preset = VOICE_PRESETS[detected_genre]
     tone_line = _sanitize_meta(voice_override, max_len=160) if voice_override else preset["tone"]
     pronoun_line = _sanitize_meta(pronouns_override, max_len=160) if pronouns_override else preset["pronouns"]
-    extra_line = _sanitize_meta(extra_note, max_len=140) if extra_note else preset["extra"]
+    term_line = TERMINOLOGY_POLICIES[resolved_term_policy]
+    extra_line = _sanitize_meta(extra_note, max_len=160) if extra_note else preset["extra"]
 
-    # Build compact, prompt-injection-safe [BOOK CONTEXT] card (4-5 lines)
+    # Build compact, prompt-injection-safe [BOOK CONTEXT] card (5 lines)
     book_line = f"{title} ({author})" if (title and author) else (title or os.path.splitext(os.path.basename(epub_path))[0])
     book_line = _sanitize_meta(book_line, max_len=90)
     card_lines = [
@@ -215,6 +259,7 @@ def analyze_book_profile(
         f"- Book & Genre: {book_line} — {preset['label']}.",
         f"- Voice & Rhythm: {tone_line}",
         f"- Global Pronouns (xưng hô): {pronoun_line}",
+        f"- Terminology Policy ({resolved_term_policy}): {term_line}",
         f"- Editorial Focus: {extra_line}",
         BOOK_CONTEXT_END,
     ]
@@ -229,6 +274,7 @@ def analyze_book_profile(
         "author": author,
         "detected_genre": detected_genre,
         "genre_label": preset["label"],
+        "terminology_policy": resolved_term_policy,
         "detected_domain_packs": detected_domain_packs,
         "signals": {
             "paragraphs": para_count,
@@ -261,6 +307,12 @@ def main():
     )
     parser.add_argument("--voice", default=None, help="Optional custom voice/rhythm instruction.")
     parser.add_argument("--pronouns", default=None, help="Optional explicit Vietnamese xưng hô rule.")
+    parser.add_argument(
+        "--term-policy",
+        choices=("auto", "translate", "keep_en_technical", "bilingual_first_use"),
+        default="auto",
+        help="Terminology policy independent of voice genre (default: auto).",
+    )
     parser.add_argument("--note", default=None, help="Optional editorial focus note.")
     parser.add_argument(
         "--apply-calibre",
@@ -276,6 +328,7 @@ def main():
         voice_override=args.voice,
         pronouns_override=args.pronouns,
         extra_note=args.note,
+        term_policy=args.term_policy,
     )
     if args.apply_calibre:
         patch_res = apply_plugin_config_patch(book_context=res["book_context_card"])

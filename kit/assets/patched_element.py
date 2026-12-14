@@ -678,6 +678,16 @@ class Extraction:
         self.ignore_patterns = css_to_xpath(
             default_selectors + self.ignore_rules)
 
+    def _is_code_class_element(self, element):
+        cls = (element.get('class') or '').lower()
+        if cls and any(
+            h in cls for h in (
+                'code-listing', 'codeblock', 'code-block', 'sourcecode',
+                'programlisting', 'monospace')
+        ):
+            return True
+        return False
+
     def get_sorted_pages(self):
         pages = []
         pattern = re.compile(r'\.(xhtml|html|htm|xml|xht)$')
@@ -711,6 +721,8 @@ class Extraction:
         return True
 
     def need_ignore(self, element):
+        if self._is_code_class_element(element):
+            return True
         for pattern in self.ignore_patterns:
             if element.xpath(pattern, namespaces=ns):
                 return True
@@ -831,11 +843,11 @@ class ElementHandler:
         self.remove_pattern = create_xpath(default_rules + tuple(rules))
 
     def load_reserve_rules(self, rules=[]):
-        # Reserve the <br> element instead of using a line break to prevent
-        # conflicts with the mechanism of merge translation.
+        # Reserve the <br> element and inline code/monospace tags (<samp>, <tt>,
+        # <code>, <kbd>, <var>) so identifiers & markup survive translation intact.
         default_rules = (
-            'img', 'code', 'br', 'hr', 'sub', 'sup', 'kbd', 'abbr', 'wbr',
-            'var', 'canvas', 'svg', 'script', 'style', 'math')
+            'img', 'code', 'samp', 'tt', 'br', 'hr', 'sub', 'sup', 'kbd',
+            'abbr', 'wbr', 'var', 'canvas', 'svg', 'script', 'style', 'math')
         self.reserve_pattern = create_xpath(default_rules + tuple(rules))
 
     def prepare_original(self, elements):

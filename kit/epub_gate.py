@@ -14,7 +14,9 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from kit.code_guard import extract_prose_without_code, is_bibliography_or_citation, is_code_element
 from kit.compare_books import compare_books
+from kit.extract_glossary import load_keep_en_terms
 from kit.fix_toc import inspect_and_repair_toc
 from kit.heal_images import ink_spans, resolve_img_path, spans_overlap
 from kit.polish_typography import HARDCODED_BG_WHITE, HARDCODED_FG_BLACK, COLOR_CLEAN_TAGS
@@ -71,9 +73,17 @@ def run_epub_gate(
     source_path: str | None = None,
     require_source: bool = False,
     tone_style: str = DEFAULT_TONE_STYLE,
+    keep_en_path: str | None = None,
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
+
+    keep_en_terms = sorted(load_keep_en_terms(keep_en_path), key=len, reverse=True)
+    keep_en_re = (
+        re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in keep_en_terms) + r")(?!\w)", re.IGNORECASE)
+        if keep_en_terms
+        else None
+    )
 
     digest = sha256_file(epub_path)
     xml_errors = []
@@ -81,6 +91,7 @@ def run_epub_gate(
     raw_placeholders = 0
     total_paras = 0
     vi_paras = 0
+    code_paras_skipped = 0
     en_prose_paras = []
     mega_blobs = []
     sliced_pairs = []
@@ -183,14 +194,18 @@ def run_epub_gate(
                     if not txt:
                         continue
                     total_paras += 1
-                    no_urls = re.sub(r"https?://\S+", "", txt)
+                    if is_code_element(p):
+                        code_paras_skipped += 1
+                        continue
+                    prose_txt = extract_prose_without_code(p)
+                    no_urls = re.sub(r"https?://\S+", "", prose_txt)
                     if p.get("lang") == "vi":
                         vi_paras += 1
-                        if not unicodedata.is_normalized("NFC", txt):
+                        if not unicodedata.is_normalized("NFC", prose_txt):
                             non_nfc_paras += 1
                         if re.search(r"[\wÀ-ỹ][ \t]+[?!;]", no_urls):
                             detached_punct_paras += 1
-                        ling = inspect_tone_and_encoding(txt, expected_style=tone_style)
+                        ling = inspect_tone_and_encoding(prose_txt, expected_style=tone_style)
                         if ling["mojibake_hits"] > 0:
                             mojibake_paras += 1
                         non_conforming_tone_words += ling["non_conforming_tone_words"]
@@ -198,7 +213,10 @@ def run_epub_gate(
                         if br_count >= 4 and len(txt) >= 500:
                             mega_blobs.append({"file": name, "br_count": br_count, "len": len(txt), "preview": txt[:60]})
                     elif mode == "only":
-                        alpha_words = re.findall(r"\b[A-Za-z]{4,}\b", no_urls)
+                        if is_bibliography_or_citation(prose_txt):
+                            continue
+                        cleaned_en = keep_en_re.sub(" ", no_urls) if keep_en_re else no_urls
+                        alpha_words = re.findall(r"\b[A-Za-z]{4,}\b", cleaned_en)
                         if len(alpha_words) >= 5:
                             en_prose_paras.append({"file": name, "preview": txt[:60]})
 
@@ -268,24 +286,39 @@ def run_epub_gate(
         cmp = compare_books(source_path, epub_path, mode=mode)
         gates["source_parity"] = {
             "ok": cmp["passed"],
+            "status": "PASS" if cmp["passed"] else "FAIL",
             "skipped": False,
             "book_char_ratio": cmp["checks"]["flow_completeness"]["book_char_ratio"],
             "failed_dimensions": [k for k, v in cmp["checks"].items() if not v["ok"]],
             "checks": cmp["checks"],
         }
+        if "pdf_intake" in cmp:
+            gates["source_parity"]["pdf_intake"] = cmp["pdf_intake"]
     else:
         gates["source_parity"] = {
             "ok": not require_source,
+            "status": "FAIL" if require_source else "UNVERIFIED",
             "skipped": True,
             "note": "Pass --source <orig.epub|pdf> to run 1-1 source-vs-translation parity check",
         }
 
     passed = all(g["ok"] for g in gates.values())
+    if not passed:
+        verification_status = "FAIL"
+    elif not source_path:
+        verification_status = "UNVERIFIED_NO_SOURCE"
+    else:
+        verification_status = "PASS"
     return {
         "epub": epub_path,
         "sha256": digest,
-        "metrics": {"total_paras": total_paras, "vi_paras": vi_paras},
+        "metrics": {
+            "total_paras": total_paras,
+            "vi_paras": vi_paras,
+            "code_paras_skipped": code_paras_skipped,
+        },
         "gates": gates,
+        "verification_status": verification_status,
         "passed": passed,
     }
 
@@ -302,6 +335,11 @@ def main():
         default=DEFAULT_TONE_STYLE,
         help="Expected Vietnamese oa/oe/uy tone placement style (default: old).",
     )
+    parser.add_argument(
+        "--keep-en",
+        default=None,
+        help="Optional file of intentionally kept English terms excluded from untranslated_en_check.",
+    )
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any gate fails.")
     parser.add_argument("--json", action="store_true", help="Print JSON report.")
     args = parser.parse_args()
@@ -312,6 +350,7 @@ def main():
         source_path=args.source,
         require_source=args.require_source,
         tone_style=args.tone_style,
+        keep_en_path=args.keep_en,
     )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

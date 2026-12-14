@@ -26,6 +26,7 @@ REQUIRED_ELEMENT_MARKERS = (
     r"[^\W\d_]",
     "self.original_color",
     "'dd', 'dl', 'dt', 'li', 'menu'",
+    "'samp', 'tt'",
 )
 
 BOOK_CONTEXT_START = "[BOOK CONTEXT]"
@@ -48,11 +49,12 @@ BASE_RECOMMENDED_PROMPT = (
     "Output the EXACT same number of \\n\\n-separated paragraphs in 1-to-1 order—even if a sentence is split "
     "mid-way across two paragraphs, translate each part in its own paragraph and NEVER merge two "
     "\\n\\n-separated paragraphs into one.\n"
-    "6. Terminology & wordplay fidelity: Never translate established academic, logic, or technical idioms "
-    "word-for-word. Keep domain terminology consistent; add the original English term in parentheses only "
-    "when helpful on first mention—never repeat it mechanically on every occurrence. For English wordplay, "
-    "riddles, or captions referencing English text inside images, keep the original English phrase in "
-    "parentheses alongside its natural Vietnamese meaning.\n"
+    "6. Terminology & wordplay fidelity: Strictly follow any Terminology Policy in [BOOK CONTEXT]—if it "
+    "directs Keep-English for technical terms, frameworks, or practices, keep those English terms verbatim "
+    "while translating surrounding prose naturally. Never translate established academic, logic, or technical "
+    "idioms word-for-word; add the original English term in parentheses only when helpful on first mention—never "
+    "repeat it mechanically on every occurrence. For English wordplay, riddles, or captions referencing English "
+    "text inside images, keep the original English phrase in parentheses alongside its natural Vietnamese meaning.\n"
     "7. Editorial punctuation, tone marks & emphasis: Use em-dash (—) for clause breaks or dialogue, "
     "unspaced en-dash (–) for numeric or year ranges (e.g., 1990–2000), single spaces after sentence punctuation, "
     "and traditional Vietnamese tone placement (hòa, hóa, khỏe, thủy, tùy, ngụy) consistently. "
@@ -73,11 +75,9 @@ def build_recommended_prompt(book_context: str | None = None) -> str:
 
 RECOMMENDED_EXTRA_CSS = (
     "body { line-height: 1.65; widows: 2; orphans: 2; }\n"
-    "img, svg {\n"
+    "img:not(.inline):not([class^=\"inline\"]):not([class*=\" inline\"]), svg {\n"
     "  max-width: 100% !important;\n"
     "  max-height: 82vh !important;\n"
-    "  width: auto !important;\n"
-    "  height: auto !important;\n"
     "  object-fit: contain;\n"
     "  page-break-inside: avoid !important;\n"
     "  break-inside: avoid !important;\n"

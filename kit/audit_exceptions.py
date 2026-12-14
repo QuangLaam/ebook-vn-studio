@@ -25,8 +25,14 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
+from kit.code_guard import (
+    INLINE_CODE_TAGS,
+    extract_prose_without_code,
+    is_bibliography_or_citation,
+    is_code_element,
+)
 from kit.compare_books import _resolve_spine_and_ncx
-from kit.extract_glossary import select_domain_packs
+from kit.extract_glossary import load_keep_en_terms, select_domain_packs
 from kit.security import XHTML_NS, localname, parse_xml_safe, validate_zip_members
 
 VI_DIACRITIC_RE = re.compile(
@@ -127,19 +133,42 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
             except Exception:
                 continue
             paras = []
+            prose_parts = []
+            code_paras_skipped = 0
+            inline_code_tags = 0
+            for el in root.iter():
+                if isinstance(el.tag, str) and localname(el).lower() in INLINE_CODE_TAGS:
+                    inline_code_tags += 1
             for p in root.findall(f".//{{{XHTML_NS}}}p"):
                 txt = " ".join("".join(p.itertext()).split())
-                if txt:
-                    paras.append({"text": txt, "lang": p.get("lang") or ""})
+                if not txt:
+                    continue
+                code_flag = is_code_element(p)
+                if code_flag:
+                    code_paras_skipped += 1
+                prose_txt = "" if code_flag else extract_prose_without_code(p)
+                if prose_txt:
+                    prose_parts.append(prose_txt)
+                paras.append({
+                    "text": txt,
+                    "prose_text": prose_txt,
+                    "lang": p.get("lang") or "",
+                    "is_code": code_flag,
+                    "is_biblio": is_bibliography_or_citation(prose_txt),
+                })
             body = root.find(f".//{{{XHTML_NS}}}body")
             full_text = " ".join("".join(body.itertext()).split()) if body is not None else " ".join(x["text"] for x in paras)
+            prose_text = " ".join(prose_parts) if prose_parts else full_text
             stem = os.path.splitext(posixpath.basename(path))[0].lower()
             chapters.append({
                 "file": path,
                 "stem": stem,
                 "paras": paras,
                 "text": full_text,
+                "prose_text": prose_text,
                 "chars": len(full_text),
+                "code_paras_skipped": code_paras_skipped,
+                "inline_code_tags": inline_code_tags,
             })
     return chapters
 
@@ -162,9 +191,18 @@ def audit_epub_exceptions(
     epub_path: str,
     source_path: str | None = None,
     mode: str = "only",
+    keep_en_path: str | None = None,
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"Translated EPUB not found: {epub_path}")
+
+    keep_en_terms = sorted(load_keep_en_terms(keep_en_path), key=len, reverse=True)
+    keep_en_lower = {t.lower() for t in keep_en_terms}
+    keep_en_re = (
+        re.compile(r"(?<!\w)(?:" + "|".join(re.escape(t) for t in keep_en_terms) + r")(?!\w)", re.IGNORECASE)
+        if keep_en_terms
+        else None
+    )
 
     vi_chapters = _extract_spine_chapters(epub_path)
     src_by_stem: dict[str, dict] = {}
@@ -190,21 +228,24 @@ def audit_epub_exceptions(
         fname = ch["file"]
         stem = ch["stem"]
         text = ch["text"]
-        text_low = text.lower()
+        prose_text = ch.get("prose_text") or text
+        text_low = prose_text.lower()
         is_meta_file = _is_front_or_back_matter(stem)
 
-        # 1. Repeated English parenthetical clutter within a chapter
+        # 1. Repeated English parenthetical clutter within prose (excluding code spans & kept terms)
         ch_parens: Counter[str] = Counter()
-        for m in re.finditer(r"\(([A-Za-z][A-Za-z0-9\s’'-]{4,42})\)", text):
+        for m in re.finditer(r"\(([A-Za-z][A-Za-z0-9\s’'-]{4,42})\)", prose_text):
             inner = " ".join(m.group(1).split())
             if VI_DIACRITIC_RE.search(inner):
                 continue
             if BENIGN_PAREN_RE.search(inner):
                 continue
-            # Require at least one letter-rich term (not pure roman numeral/acronym)
-            if len(re.findall(r"[A-Za-z]", inner)) < 5:
+            # Require at least one letter-rich term (not pure roman numeral/acronym or code identifier with _ / operator)
+            if len(re.findall(r"[A-Za-z]", inner)) < 5 or "_" in inner or re.search(r"[=+\-/*<>]", inner):
                 continue
             key = inner.lower()
+            if key in keep_en_lower:
+                continue
             ch_parens[key] += 1
             book_paren_counts[key] += 1
 
@@ -233,17 +274,25 @@ def audit_epub_exceptions(
                 "details": {"patterns": [{"text": _preview(k, 40), "count": v} for k, v in repeated_slashes]},
             })
 
-        # 3. Untranslated English prose leaks (mode == only, skip front/back matter)
+        # 3. Untranslated English prose leaks (mode == only, skip front/back matter, code blocks, and kept EN terms)
         if mode == "only" and not is_meta_file:
             en_leaks = []
+            biblio_en = []
             for p_idx, p in enumerate(ch["paras"]):
-                pt = p["text"]
-                if VI_DIACRITIC_RE.search(pt):
+                if p.get("is_code"):
+                    continue
+                pt = p.get("prose_text") or p["text"]
+                if not pt or VI_DIACRITIC_RE.search(pt):
                     continue
                 no_urls = re.sub(r"https?://\S+|\S+@\S+", "", pt)
-                en_words = re.findall(r"\b[A-Za-z]{4,}\b", no_urls)
+                cleaned = keep_en_re.sub(" ", no_urls) if keep_en_re else no_urls
+                en_words = re.findall(r"\b[A-Za-z]{4,}\b", cleaned)
                 if len(en_words) >= 7:
-                    en_leaks.append({"para_index": p_idx, "en_words": len(en_words), "preview": _preview(pt)})
+                    item = {"para_index": p_idx, "en_words": len(en_words), "preview": _preview(pt)}
+                    if p.get("is_biblio"):
+                        biblio_en.append(item)
+                    else:
+                        en_leaks.append(item)
             if en_leaks:
                 flagged_files.add(fname)
                 exceptions.append({
@@ -252,14 +301,21 @@ def audit_epub_exceptions(
                     "file": fname,
                     "details": {"count": len(en_leaks), "samples": en_leaks[:3]},
                 })
+            if biblio_en:
+                exceptions.append({
+                    "severity": "P2_POLISH",
+                    "code": "bibliography_english_citation",
+                    "file": fname,
+                    "details": {"count": len(biblio_en), "samples": biblio_en[:3]},
+                })
 
-        # 4. Translationese density hotspot per chapter
-        words_vi = len(re.findall(r"\b[^\W\d_]+\b", text))
+        # 4. Translationese density hotspot per chapter (prose only)
+        words_vi = len(re.findall(r"\b[^\W\d_]+\b", prose_text))
         if words_vi >= 250 and not is_meta_file:
             calque_total = 0
             calque_breakdown: Counter[str] = Counter()
             for pat, label in TRANSLATIONESE_PATTERNS:
-                cnt = len(pat.findall(text))
+                cnt = len(pat.findall(prose_text))
                 if cnt:
                     calque_total += cnt
                     calque_breakdown[label] += cnt
@@ -365,6 +421,21 @@ def audit_epub_exceptions(
                     },
                 })
 
+    # Book-wide inline code/monospace markup preservation check
+    src_inline_code_total = sum(c.get("inline_code_tags", 0) for c in src_chapters)
+    vi_inline_code_total = sum(c.get("inline_code_tags", 0) for c in vi_chapters)
+    if src_inline_code_total >= 20 and vi_inline_code_total < int(src_inline_code_total * 0.25):
+        exceptions.append({
+            "severity": "P1_HIGH",
+            "code": "inline_code_markup_drop",
+            "file": "__BOOK_WIDE__",
+            "details": {
+                "source_inline_code_tags": src_inline_code_total,
+                "translated_inline_code_tags": vi_inline_code_total,
+                "retention_ratio": round(vi_inline_code_total / max(1, src_inline_code_total), 3),
+            },
+        })
+
     # Book-wide checks: competing terminology variant drift & book-wide repeated parentheticals
     term_drifts = []
     for group, counts in book_term_hits.items():
@@ -396,6 +467,7 @@ def audit_epub_exceptions(
             "p0_critical": sev_counts.get("P0_CRITICAL", 0),
             "p1_high": sev_counts.get("P1_HIGH", 0),
             "p2_polish": sev_counts.get("P2_POLISH", 0),
+            "code_paras_skipped": sum(c.get("code_paras_skipped", 0) for c in vi_chapters),
             "book_wide_repeated_english_parentheticals": book_repeated_parens,
         },
         "exceptions": sorted(
@@ -413,11 +485,21 @@ def main():
     parser.add_argument("epub_path", help="Path to translated EPUB.")
     parser.add_argument("--source", default=None, help="Optional original source EPUB for chapter ratio & fact recall.")
     parser.add_argument("--mode", choices=("only", "bilingual"), default="only", help="Expected edition mode.")
+    parser.add_argument(
+        "--keep-en",
+        default=None,
+        help="Optional file of intentionally kept English terms excluded from untranslated leak / parenthetical flags.",
+    )
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any P0_CRITICAL issue is found.")
     parser.add_argument("--json", action="store_true", help="Output JSON.")
     args = parser.parse_args()
 
-    res = audit_epub_exceptions(args.epub_path, source_path=args.source, mode=args.mode)
+    res = audit_epub_exceptions(
+        args.epub_path,
+        source_path=args.source,
+        mode=args.mode,
+        keep_en_path=args.keep_en,
+    )
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

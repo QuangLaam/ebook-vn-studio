@@ -17,33 +17,51 @@ if REPO_ROOT not in sys.path:
 
 from kit.security import XHTML_NS, localname, parse_xml_safe, validate_zip_members
 
+import re
+
 NS = {"x": XHTML_NS}
 
-RESPONSIVE_IMG_CSS = """
-/* Responsive image & figure containment fix */
-img, svg {
+RESPONSIVE_IMG_START = "/* Responsive image & figure containment fix */"
+RESPONSIVE_IMG_END = "/* End Responsive image & figure containment fix */"
+
+RESPONSIVE_IMG_CSS = f"""
+{RESPONSIVE_IMG_START}
+img:not(.inline):not([class^="inline"]):not([class*=" inline"]), svg {{
   max-width: 100% !important;
   max-height: 82vh !important;
-  width: auto !important;
-  height: auto !important;
   object-fit: contain;
   page-break-inside: avoid !important;
   break-inside: avoid !important;
-}
-img.stitched-figure, img.class_s2, img.class_s4, img.class_s5, img.class_s9u, img.class_sj1, img.class_su {
+}}
+img.stitched-figure {{
+  width: auto !important;
+  height: auto !important;
+}}
+img.stitched-figure, img.class_s2, img.class_s4, img.class_s5, img.class_s9u, img.class_sj1, img.class_su {{
   display: block;
   margin: 0.75em auto;
-}
-img.class_s1f, img.class_s6 {
+}}
+img.class_s1f, img.class_s6 {{
   max-width: 5.5em !important;
   display: inline-block;
-}
-img.class_s8, img.class_s9j {
+}}
+img.class_s8, img.class_s9j {{
   max-width: 12em !important;
   display: block;
   margin: 0.5em auto;
-}
+}}
+{RESPONSIVE_IMG_END}
 """
+
+
+def strip_old_responsive_img_css(css_text: str) -> str:
+    if RESPONSIVE_IMG_START not in css_text:
+        return css_text
+    if RESPONSIVE_IMG_END in css_text:
+        pattern = re.escape(RESPONSIVE_IMG_START) + r".*?" + re.escape(RESPONSIVE_IMG_END)
+        return re.sub(pattern, "", css_text, flags=re.S).strip()
+    pattern = re.escape(RESPONSIVE_IMG_START) + r".*?(?=/\*|$)"
+    return re.sub(pattern, "", css_text, flags=re.S).strip()
 
 
 def ink_spans(pil_img):
@@ -189,9 +207,10 @@ def heal_epub_images(epub_path: str, bilingual: bool = False) -> dict:
 
             elif name.endswith("stylesheet.css"):
                 css_text = zin.read(name).decode("utf-8", errors="ignore")
-                if "Responsive image & figure containment fix" not in css_text:
-                    css_text = css_text.rstrip() + "\n" + RESPONSIVE_IMG_CSS
-                    updated_files[name] = css_text.encode("utf-8")
+                base_css = strip_old_responsive_img_css(css_text)
+                new_css = base_css.rstrip() + "\n" + RESPONSIVE_IMG_CSS
+                if new_css != css_text:
+                    updated_files[name] = new_css.encode("utf-8")
                     css_updated.append(name)
 
         with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
