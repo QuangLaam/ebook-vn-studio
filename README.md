@@ -1,6 +1,6 @@
-# `ebook-vn-studio` — Bộ Công Cụ Ebook Tiếng Việt & Tối Ưu Máy Đọc Sách Onyx Boox
+# `ebook-vn-studio` — Bộ Công Cụ Ebook Tiếng Việt, Tối Ưu Onyx Boox & Phòng Tập Đọc Phẫu Thuật
 
-Kho công cụ mã nguồn mở **2 trong 1** dành cho người đọc sách tiếng Việt và tiếng Anh, chạy cục bộ qua USB/CLI và đi kèm sẵn các **AI Agent Skills (`SKILL.md`)**. Bạn có thể sử dụng **độc lập hoàn toàn** một trong hai nhánh dưới đây:
+Kho công cụ mã nguồn mở **3 trong 1** dành cho người đọc sách tiếng Việt và tiếng Anh, chạy cục bộ qua USB/CLI và đi kèm sẵn các **AI Agent Skills (`SKILL.md`)** cùng **Phòng Tập Đọc & Nén Câu Hỏi dùng ngay với mọi AI**. Bạn có thể sử dụng **độc lập hoàn toàn** bất kỳ lối vào nào dưới đây:
 
 <p align="center">
   <img src="docs/images/cover.png" alt="ebook-vn-studio — Calibre Design 101 & Onyx Boox Go 6 Studio Showcase" width="840">
@@ -15,17 +15,16 @@ Kho công cụ mã nguồn mở **2 trong 1** dành cho người đọc sách ti
 </p>
 
 ```
-                         ebook-vn-studio
-                                │
-        ┌───────────────────────┴───────────────────────┐
-        ▼                                               ▼
-🚪 LỐI VÀO 1: TỐI ƯU BOOX GO 6                 🚪 LỐI VÀO 2: CHẾ BẢN EBOOK CALIBRE
-   (Không cần cài Calibre)                        (Dịch & Dàn trang EPUB v2.0)
-• Giảm RAM đọc sách: 505MB -> 88MB             • Vá Ebook Translator (DP Alignment)
-• KOReader + Từ điển Anh-Việt 235k             • Dàn trang Design 101 (Fiction/Non-fiction)
-• Dịch đoạn văn 100% Offline (0đ)              • Đối chiếu 1-1 Sách gốc <-> Sách dịch
-• Đồng bộ tiến độ về Thư viện Boox             • Xuất lại từ Cache (0đ) & 9 cổng QA
-• Rút Highlight ra Markdown (.md)              • Chống mã độc & ảnh bị cắt lát
+                                           ebook-vn-studio
+                                                  │
+        ┌─────────────────────────────────────────┼─────────────────────────────────────────┐
+        ▼                                         ▼                                         ▼
+🚪 LỐI VÀO 1: TỐI ƯU BOOX GO 6          🚪 LỐI VÀO 2: CHẾ BẢN EBOOK CALIBRE       🚪 LỐI VÀO 3: PHÒNG TẬP ĐỌC & ĐẶT CÂU HỎI
+   (Không cần cài Calibre)                 (Dịch & Dàn trang EPUB v2.1)              (Dùng ngay trên Gemini / ChatGPT / Agent)
+• Giảm RAM đọc sách: 505MB -> 88MB      • Vá Ebook Translator (DP Alignment)      • Luyện mắt Cắt Nền–Lá, Giữ Gốc–Nhánh (4 cấp)
+• KOReader + Từ điển Anh-Việt 235k      • Dàn trang Design 101 (Fiction/Non-fic)  • Luyện Nén Câu Hỏi Gọn 1 lượt trúng đích
+• Dịch đoạn văn 100% Offline (0đ)       • Đối chiếu 1-1 Sách gốc <-> Sách dịch    • Khóa nhớ Thẻ 2 dòng & Chấm Highlight Boox
+• Rút Highlight ra Markdown (.md)       • Xuất lại từ Cache (0đ) & 9 cổng QA      • La bàn mở rộng sách & Khử chương trùng lặp
 ```
 
 ---
@@ -82,17 +81,54 @@ Dành cho người muốn tự dịch sách tiếng Anh bằng **Calibre + Ebook
 
 ---
 
+## 🚪 Lối vào 3: Phòng Tập Đọc Phẫu Thuật & Nén Câu Hỏi Gọn *(Không cần máy Boox, không cần Calibre)*
+
+Dành cho **mọi người đọc sách phi hư cấu** muốn bỏ thói quen quét mù từng chữ từ trang 1 và bỏ thói quen hỏi vòng 5–8 lượt mới trúng ý. Cả hai kỹ năng dùng chung **1 Bài test Xóa thử** duy nhất: **Giữ Gốc (luận điểm/bài toán) & Nhánh (cơ chế, điều kiện biên) — Cắt thẳng tay Nền (mở bài, kể lể thừa) & Lá (ví dụ minh họa)**.
+
+Bạn chỉ cần **bấm Copy 1 trong 2 hộp lệnh dưới đây** dán vào **Gemini** hoặc **ChatGPT** miễn phí để bắt đầu tập và được chấm điểm từng câu ngay lập tức:
+
+### 🏋️ Bài tập 1: Gia sư Luyện Đọc Cắt Câu (4 cấp độ — Chỉ gõ số câu, 20 giây/lượt)
+```text
+Bạn là Gia sư Luyện Đọc Phẫu Thuật. Hãy huấn luyện tôi đọc sách phi hư cấu nhanh bằng Bài test Xóa thử (Giữ Gốc & Nhánh — Cắt thẳng tay Nền & Lá) qua 4 cấp độ:
+- Cấp 1: Đoạn ~200 chữ có từ nối lộ thiên (Tuy nhiên, Khi, Chẳng hạn, Hệ quả là, Ngược lại).
+- Cấp 2: Đoạn ~240 chữ có bẫy từ nối giả dạng (ví dụ Lá mở bằng "Nếu bạn...", "Tương tự..." và câu Nhánh giới hạn mở bằng "Dĩ nhiên...").
+- Cấp 3: Đoạn ~250 chữ xóa sạch từ nối đầu câu, có Lá ẩn và 2 câu Nhánh nguyên nhân song song đứng cạnh nhau.
+- Cấp 4: Câu/đoạn tiếng Anh học thuật có mệnh đề chêm giữa dấu phẩy/gạch ngang kèm 1 từ khó để đoán nghĩa qua ngữ cảnh đối lập.
+Quy tắc: Ra từng bài một từ Cấp 1, đánh số câu (1), (2)... Tôi CHỈ gõ số câu Giữ/Cắt (cấm bắt chép lại câu văn). Hãy chấm bảng đối chiếu từng câu, chỉ rõ cái bẫy tôi vừa vấp và nâng cấp khi đạt >=80%. Ra đề Cấp 1 ngay!
+```
+
+### 🎯 Bài tập 2: Gia sư Luyện Nén Câu Hỏi Gọn (3 cấp độ — Tách riêng)
+```text
+Bạn là Gia sư Luyện Nén Câu Hỏi Gọn. Hãy huấn luyện tôi dùng Bài test Xóa thử ("Xóa chi tiết này đi đáp án có đổi không? Không đổi → Nền/Lá → Xóa") để đặt câu hỏi trúng đích ngay lượt 1 qua 3 cấp độ:
+- Cấp 1: Đưa 1 câu hỏi công việc/học tập dài dòng kể lể (hoặc câu cụt "X là gì?" kèm ý định ẩn) để tôi gọt gọn 30–45 chữ theo Khung 4 mảnh: [Bài toán quyết định] + [Mốc đang hiểu] + [Biên loại trừ] + [Định dạng đầu ra].
+- Cấp 2: Đưa tình huống "giấu mục tiêu thật, đem công cụ tự đoán ra hỏi trước" và luyện câu hỏi gọt lõi ("Đâu là 1 bước lõi giữ 70% kết quả?").
+- Cấp 3: Yêu cầu tôi đưa 1 câu hỏi công việc thật hoặc chương sách sắp đọc hôm nay để tự nén và chấm độ sắc.
+Quy tắc: Đi từng bài từ Cấp 1, chờ tôi tự nén trước rồi mới chấm điểm nhiễu thừa / ràng buộc bị rớt và đưa bản đối chiếu gọn nhất. Ra đề Cấp 1 ngay!
+```
+
+👉 Xem đầy đủ bảng dấu hiệu bắt *Lá ẩn* khi sách không có từ nối và quy trình nối với Highlight máy đọc sách tại: **[docs/reading-practice-workflow.md](docs/reading-practice-workflow.md)**
+
+---
+
 ## 🤖 Cài đặt làm AI Agent Skills (Antigravity / Claude Code / Cursor / Gemini CLI)
 
-Kho chứa sẵn 2 Skill chuẩn tại `skills/`:
+Kho chứa sẵn 5 Skill chuẩn tại `skills/` (2 Skill Thiết bị/Chế bản + 3 Skill Huấn luyện Đọc – Mở rộng sách – Đúc kỹ năng thực thi cho mọi chủ đề):
 * `skills/boox-ereader-optimizer/` — Tối ưu máy đọc sách Boox & rút Highlight qua ADB.
 * `skills/ebook-vn-studio/` — Chế bản, sửa lỗi, đối chiếu và kiểm định EPUB tiếng Việt.
+* `skills/read-surgeon/` — **Đọc Phẫu Thuật:** Khóa câu hỏi săn mồi, cắt mục lục, chấm điểm mù Highlight (cắt Nền & Lá, giữ Gốc & Nhánh) và khóa trí nhớ 2 dòng + thực hành ngay.
+* `skills/book-compass/` — **La Bàn Mở Rộng Sách:** Gợi ý sách kế tiếp có chốt chặn điểm kẹt thực hành (Mũi khoan sâu & Đối trọng phản biện) kèm bắc cầu thuật ngữ & bản đồ khử chương trùng lặp.
+* `skills/practice-forge/` — **Lò Đúc Kỹ Năng Thực Chiến:** Kết tinh các quy tắc và điều kiện biên *đã tự đọc & thử lửa ngoài đời* trong nhật ký đọc thành Skill cộng lái (Người cầm lái biên an toàn + AI quét thực thi hàng loạt).
+
+👉 Xem quy trình kết nối luyện đọc hằng ngày tại: **[docs/reading-practice-workflow.md](docs/reading-practice-workflow.md)**
 
 Ví dụ cài nhanh cho Antigravity trên macOS/Linux:
 ```bash
 mkdir -p ~/.gemini/config/skills
 ln -sfn "$(pwd)/skills/boox-ereader-optimizer" ~/.gemini/config/skills/boox-ereader-optimizer
 ln -sfn "$(pwd)/skills/ebook-vn-studio" ~/.gemini/config/skills/ebook-vn-studio
+ln -sfn "$(pwd)/skills/read-surgeon" ~/.gemini/config/skills/read-surgeon
+ln -sfn "$(pwd)/skills/book-compass" ~/.gemini/config/skills/book-compass
+ln -sfn "$(pwd)/skills/practice-forge" ~/.gemini/config/skills/practice-forge
 ```
 
 ---
