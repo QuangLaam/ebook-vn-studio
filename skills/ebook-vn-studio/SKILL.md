@@ -106,7 +106,7 @@ Then run `pipeline.py` on `<output_epub>` with `--source "<source_epub_or_pdf>"`
 Checks 10 gates: `zip_and_xml_valid`, `zero_active_threats`, `zero_raw_placeholders`, `untranslated_en_check`, `zero_mega_blobs`, `zero_sliced_strips`, `toc_integrity`, `design_101_layout` (Blitz+Readium foundation, `--tone-style old|new`, zero Mojibake `ENC001`, 134-letter embedded font `cmap`), `source_parity`, and `epub_conformance` (per-chapter foundation link coverage, CSS AST color/slider safety, and official offline W3C `epubcheck`).
 
 ### 6. Exception-Only Bilingual Audit (Risk-Based Revision Triage)
-Isolate ONLY high-risk chapters/paragraphs (suspected silent truncation, untranslated English leaks, missing numeric facts, repeated `(English)` glossary clutter, translationese hotspots, terminology variant drift):
+Isolate ONLY high-risk chapters/paragraphs (suspected silent truncation, untranslated English leaks, missing numeric facts, repeated `(English)` glossary clutter, translationese & Vietnamese AI-slop hotspots, terminology variant drift) plus book-wide `summary.style_health` hotspot map (stiff 3rd-person pronoun calques, translationese, AI-tells, top 5 hotspot chapters):
 ```bash
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/audit_exceptions.py -- \
   "<translated_epub>" --source "<source_epub>" --mode only --json

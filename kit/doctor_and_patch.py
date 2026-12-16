@@ -35,9 +35,13 @@ BOOK_CONTEXT_END = "[/BOOK CONTEXT]"
 BASE_RECOMMENDED_PROMPT = (
     "You are a master book translator specializing in literary fiction and non-fiction. "
     "Translate the given content from <slang> into natural, publication-grade <tlang>. Rules:\n"
-    "1. Natural Vietnamese fluency & voice: Preserve the author's voice, tone, and rhythm. "
-    "Inside the same paragraph, feel free to reorder clauses or split/merge sentences so the Vietnamese "
-    "reads naturally rather than stiff word-for-word English syntax.\n"
+    "1. Natural Vietnamese fluency, voice & anti-AI-slop: Preserve the author's voice, tone, and rhythm. "
+    "Inside the same paragraph, freely reorder clauses or split/merge sentences so the Vietnamese reads "
+    "like a real Vietnamese editor wrote it—never stiff word-for-word English syntax or dangling clauses. "
+    "Avoid overusing robotic AI clichés (\"không chỉ... mà còn...\", \"điều đáng chú ý là\", \"về bản chất\", "
+    "\"đóng vai trò then chốt\", mechanical rule-of-three padding, or uniform sentence lengths) unless the "
+    "source truly calls for them. In non-fiction, translate generic \"he/she\" into natural Vietnamese "
+    "(e.g., \"khách hàng\", \"người dùng\", \"họ\") instead of stiff \"anh ta/cô ta\".\n"
     "2. Global pronoun & tone consistency: Follow the [BOOK CONTEXT] block if provided; otherwise infer "
     "narrator/reader or character age, intimacy, and hierarchy from context and keep xưng hô consistent.\n"
     "3. Fidelity & zero omission: Translate every sentence, fact, number, and nuance completely without "
@@ -181,6 +185,8 @@ def check_plugin_config() -> dict:
         issues.append("prompt missing Rule 6 (Terminology & wordplay fidelity)")
     if "split/merge sentences" not in prompt:
         issues.append("prompt missing v2.1 sentence-level flexibility rule (Rule 1)")
+    if "anti-AI-slop" not in prompt:
+        issues.append("prompt missing v2.3 Vietnamese anti-AI-slop rule (Rule 1)")
     if "traditional Vietnamese tone placement" not in prompt:
         issues.append("prompt missing Rule 7 (Editorial punctuation, tone marks & emphasis)")
     has_book_context = BOOK_CONTEXT_START in prompt and BOOK_CONTEXT_END in prompt

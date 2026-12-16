@@ -70,3 +70,11 @@ Các cuốn sách cùng lĩnh vực thường lặp lại của nhau nửa đầ
 2. Bàn giao khép kín về đúng các cánh còn lại trong cùng kho công cụ:
    - Nếu người dùng đã có file sách gốc cần hậu kỳ / dịch hoặc đẩy sang máy đọc sách E-Ink → nhắc có thể chuyển qua **`ebook-vn-studio`** / **`boox-ereader-optimizer`**.
    - Khi bắt đầu mở chương lõi đầu tiên của cuốn mới → chuyển thẳng Câu hỏi săn mồi sang **`read-surgeon`** để tiếp tục vòng `Đọc cắt Nền–Lá → Khóa nhớ 2 dòng → Làm thật`.
+
+---
+
+## Kỷ Luật Giọng Huấn Luyện (Chống Văn Mẫu AI)
+
+- **Chốt xong là dừng:** Đưa đúng 1–2 hướng đi rồi dừng; không viết đoạn tóm tắt lặp lại ở cuối.
+- **Chọn rõ một vế:** Nêu rõ hướng ưu tiên số 1 dựa trên điểm kẹt thật thay vì nói nước đôi *"một mặt... mặt khác..."*.
+- **Vào thẳng vấn đề:** Bỏ câu mở đầu khách sáo và không dùng văn mẫu liệt kê bộ ba hay *"không chỉ X mà còn Y"*.

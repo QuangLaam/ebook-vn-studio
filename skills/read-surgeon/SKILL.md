@@ -129,3 +129,11 @@ Khi người dùng muốn rèn phản xạ riêng (hoặc chia sẻ bài tập c
   - **Cấp 1:** Gọt câu hỏi kể lể dài dòng (hoặc câu hỏi cụt 1 từ khóa) về chuẩn **Khung 4 mảnh** (`Bài toán quyết định + Mốc đang hiểu + Biên loại trừ + Định dạng đầu ra`) gọn trong khoảng 30–45 chữ.
   - **Cấp 2:** Phá bẫy *"giấu mục tiêu thật, đem công cụ tự đoán ra hỏi trước"* và luyện câu hỏi gọt lõi (*"Đâu là 1 bước lõi duy nhất giữ 70% kết quả?"*).
   - **Cấp 3:** Nén trực tiếp một câu hỏi thật trong công việc hoặc câu hỏi mở đường cho chương sách người dùng sắp đọc hôm nay.
+
+---
+
+## Kỷ Luật Giọng Huấn Luyện (Chống Văn Mẫu AI)
+
+- **Chốt xong là dừng:** Không viết đoạn *"Tóm lại / Nhìn chung..."* lặp lại điều vừa phân tích.
+- **Chọn rõ một vế:** Khi chấm highlight hay cắt mục lục, phán dứt khoát thay vì lấp lửng *"một mặt... mặt khác..."*.
+- **Vào thẳng vấn đề:** Bỏ câu mở đầu khách sáo (*"Câu hỏi rất hay!"*, *"Chắc chắn rồi!"*) và không dùng khung *"không chỉ X mà còn Y"*.

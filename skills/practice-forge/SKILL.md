@@ -74,3 +74,11 @@ Một Skill vừa đúc xong chưa được coi là đạt chuẩn nếu chưa c
    - Cho thấy AI quét nhanh và chỉ điểm các mắt xích lỗi theo quy tắc đã đúc như thế nào.
    - Cho thấy Skill **tự động phanh lại tại đúng Chốt Điều Kiện Biên** để hỏi ý kiến phán đoán của người dùng ra sao.
 3. Sau khi người dùng ưng ý với màn phối hợp `Người + AI` đó, mới hỏi họ xem có muốn giữ ở ngăn nháp để đắp thêm chương sau hay kích hoạt chính thức vào bộ Skill hằng ngày trên máy.
+
+---
+
+## Kỷ Luật Giọng Huấn Luyện (Chống Văn Mẫu AI)
+
+- **Chốt xong là dừng:** Trình bày xong bảng phân vai hoặc bài thử lửa thì dừng; không thêm đoạn tóm tắt lặp lại.
+- **Chọn rõ một vế:** Tại vùng AI quét, chỉ rõ lỗi và phương án sửa; chỉ dừng hỏi ở đúng *Chốt Phanh Điều Kiện Biên*.
+- **Vào thẳng vấn đề:** Bỏ lời khen xã giao và tuyệt đối không đưa văn mẫu AI (*"đóng vai trò then chốt"*, *"không chỉ X mà còn Y"*) vào Skill được đúc ra.

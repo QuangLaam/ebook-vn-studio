@@ -303,6 +303,39 @@ def run_all_tests() -> dict:
             "original_sha_preserved": True,
         }
 
+        # 5. Vietnamese AI-tells ("mùi AI") detection without breaking Design 101 em-dash / curly quotes
+        slop_body = "<h1>Chương 1</h1>" + (
+            "<p lang='vi'>Trong bối cảnh cạnh tranh khốc liệt ngày nay, trải nghiệm khách hàng đóng vai trò then chốt "
+            "trong mọi doanh nghiệp. Điều đáng chú ý là điều này không chỉ giúp giữ chân người mua mà còn tạo lợi thế. "
+            "Về bản chất, đây là minh chứng cho chất lượng dịch vụ để đưa thương hiệu lên một tầm cao mới. "
+            "Hãy cùng đi sâu vào từng điểm chạm để hiểu rõ hơn. Tóm lại, doanh nghiệp cần đầu tư bài bản hơn nữa.</p>"
+        ) * 5
+        clean_body = "<h1>Chương 2</h1>" + (
+            "<p lang='vi'>“Khách hàng nhớ cách bạn xử lý lúc họ gặp sự cố — chứ không phải khẩu hiệu trên tường.” "
+            "Câu nói ngắn đó đủ tóm gọn toàn bộ bài học của chương này. Khi nhân viên trực tổng đài lắng nghe bình tĩnh, "
+            "hỏi đúng hai câu rồi giải quyết dứt điểm trong ba phút, người gọi cúp máy với cảm giác nhẹ nhõm thay vì bực bội. "
+            "Ngược lại, nếu họ bị chuyển máy ba vòng qua ba bộ phận khác nhau chỉ để đọc lại mã đơn hàng, mọi nỗ lực quảng cáo "
+            "trước đó coi như đổ sông đổ biển.</p>"
+        ) * 5
+        ai_epub = _make_epub(
+            os.path.join(tmp, "ai_slop_check.epub"),
+            "AI Slop Check [Vietnamese]",
+            "Author",
+            [("c01.xhtml", "Chương 1", slop_body), ("c02.xhtml", "Chương 2", clean_body)],
+        )
+        audit_ai = audit_epub_exceptions(ai_epub, mode="only")
+        ai_hits = [e for e in audit_ai["exceptions"] if e["code"] == "ai_slop_hotspot"]
+        _check(len(ai_hits) == 1 and ai_hits[0]["file"].endswith("c01.xhtml"), f"Expected ai_slop_hotspot only on c01, got {ai_hits}")
+        sh = audit_ai["summary"].get("style_health") or {}
+        _check(sh.get("ai_tell_hits", 0) >= 5, f"Expected style_health.ai_tell_hits >= 5, got {sh}")
+        _check(len(sh.get("top_hotspot_chapters") or []) == 1, f"Expected 1 hotspot chapter, got {sh}")
+        results["test_5_vietnamese_ai_slop_and_design101_safety"] = {
+            "ok": True,
+            "flagged_file": ai_hits[0]["file"],
+            "clean_design101_chapter_unflagged": True,
+            "style_health": sh,
+        }
+
     return {"passed": all(v["ok"] for v in results.values()), "tests": results}
 
 

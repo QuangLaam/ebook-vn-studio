@@ -58,6 +58,41 @@ TRANSLATIONESE_PATTERNS = [
     (re.compile(r"\bbị\s+(?:nâng\s+cấp|thăng\s+chức|khen\s+thưởng|trao\s+tặng)\b", re.I), "bị + động từ tích cực"),
 ]
 
+# High-signal Vietnamese AI-translation tells ("mùi AI") adapted from human/ai-tells.md.
+# Intentionally EXCLUDES em-dash (—) and curly-quote (“ ”) bans to preserve Design 101 print typography.
+AI_TELL_PATTERNS = [
+    (re.compile(r"\bkhông\s+chỉ\b[^.!?\n]{3,80}\bmà\s+còn\b", re.I), "không chỉ ... mà còn"),
+    (re.compile(r"\b(?:điều\s+)?đáng\s+chú\s+ý\s+là\b", re.I), "đáng chú ý là"),
+    (re.compile(r"\b(?:cần\s+lưu\s+ý\s+rằng|điều\s+quan\s+trọng\s+(?:cần\s+nhớ|là\s+phải))\b", re.I), "cần lưu ý / quan trọng là"),
+    (re.compile(r"\b(?:xét\s+)?về\s+bản\s+chất\b", re.I), "về bản chất"),
+    (re.compile(r"\btrong\s+(?:thế\s+giới|bối\s+cảnh|kỷ\s+nguyên)\s+[^,.!?\n]{2,35}\s+ngày\s+nay\b", re.I), "trong thế giới/bối cảnh ... ngày nay"),
+    (re.compile(r"\bhãy\s+cùng\s+(?:đi\s+sâu|khám\s+phá|tìm\s+hiểu)\b", re.I), "hãy cùng đi sâu/khám phá"),
+    (re.compile(r"\bđóng\s+vai\s+trò\s+(?:then\s+chốt|quan\s+trọng|cốt\s+lõi|sống\s+còn)\b", re.I), "đóng vai trò then chốt/quan trọng"),
+    (re.compile(r"\blà\s+minh\s+chứng\s+(?:cho|rõ\s+nét)\b", re.I), "là minh chứng cho"),
+    (re.compile(r"\b(?:nâng|đưa)\s+[^,.!?\n]{0,30}\s+lên\s+(?:một\s+)?tầm\s+cao\s+mới\b", re.I), "lên một tầm cao mới"),
+    (re.compile(r"(?:^|[.!?]\s+)(?:tóm\s+lại|nhìn\s+chung|kết\s+luận\s+lại)\s*,", re.I), "tóm lại / nhìn chung"),
+]
+
+# Stiff non-fiction 3rd-person pronoun calque ("anh ta / cô ta / của anh ấy") tracked for book-wide style health
+GENERIC_PRONOUN_CALQUE_RE = re.compile(r"\b(?:anh\s+ta|cô\s+ta|của\s+anh\s+ấy|của\s+cô\s+ấy)\b", re.I)
+
+
+def _count_uniform_cadence_runs(prose_text: str) -> int:
+    """Count robotic runs of >=4 consecutive sentences with nearly identical word counts."""
+    sents = [s.strip() for s in re.split(r"[.!?…]+", prose_text) if s.strip()]
+    lengths = [len(re.findall(r"\b[^\W\d_]+\b", s)) for s in sents]
+    lengths = [n for n in lengths if n >= 6]
+    runs = 0
+    i = 0
+    while i + 3 < len(lengths):
+        window = lengths[i : i + 4]
+        if max(window) - min(window) <= 3:
+            runs += 1
+            i += 4
+        else:
+            i += 1
+    return runs
+
 DEFAULT_DOMAIN_PACKS_JSON = os.path.join(REPO_ROOT, "kit", "assets", "domain_packs_vi.json")
 
 
@@ -223,6 +258,11 @@ def audit_epub_exceptions(
     else:
         calque_trap_patterns = _load_calque_trap_patterns(allowed_domains=None)
     flagged_files: set[str] = set()
+    style_pronoun_total = 0
+    style_pronoun_chapters = 0
+    style_trans_total = 0
+    style_ai_total = 0
+    style_hotspots: list[dict] = []
 
     for idx, ch in enumerate(vi_chapters):
         fname = ch["file"]
@@ -311,6 +351,14 @@ def audit_epub_exceptions(
 
         # 4. Translationese density hotspot per chapter (prose only)
         words_vi = len(re.findall(r"\b[^\W\d_]+\b", prose_text))
+        ch_calque_hits = 0
+        ch_ai_hits = 0
+        ch_pronoun_hits = 0
+        if not is_meta_file:
+            ch_pronoun_hits = len(GENERIC_PRONOUN_CALQUE_RE.findall(prose_text))
+            if ch_pronoun_hits:
+                style_pronoun_total += ch_pronoun_hits
+                style_pronoun_chapters += 1
         if words_vi >= 250 and not is_meta_file:
             calque_total = 0
             calque_breakdown: Counter[str] = Counter()
@@ -319,6 +367,8 @@ def audit_epub_exceptions(
                 if cnt:
                     calque_total += cnt
                     calque_breakdown[label] += cnt
+            ch_calque_hits = calque_total
+            style_trans_total += calque_total
             density_per_1k = round((calque_total / words_vi) * 1000.0, 2)
             if calque_total >= 4 and density_per_1k >= 6.0:
                 flagged_files.add(fname)
@@ -357,6 +407,45 @@ def audit_epub_exceptions(
                     "file": fname,
                     "details": {"hits": trap_hits, "samples": trap_samples},
                 })
+
+        # 4c. Vietnamese AI-tells ("mùi AI") & robotic uniform cadence hotspot (prose only)
+        if words_vi >= 250 and not is_meta_file:
+            ai_total = 0
+            ai_breakdown: Counter[str] = Counter()
+            for pat, label in AI_TELL_PATTERNS:
+                cnt = len(pat.findall(prose_text))
+                if cnt:
+                    ai_total += cnt
+                    ai_breakdown[label] += cnt
+            uniform_runs = _count_uniform_cadence_runs(prose_text)
+            if uniform_runs >= 2:
+                ai_total += uniform_runs
+                ai_breakdown["nhịp câu đều máy móc"] += uniform_runs
+            ch_ai_hits = ai_total
+            style_ai_total += ai_total
+            ai_per_1k = round((ai_total / words_vi) * 1000.0, 2)
+            if ai_total >= 4 and ai_per_1k >= 5.0:
+                flagged_files.add(fname)
+                exceptions.append({
+                    "severity": "P2_POLISH",
+                    "code": "ai_slop_hotspot",
+                    "file": fname,
+                    "details": {
+                        "hits": ai_total,
+                        "words": words_vi,
+                        "per_1k_words": ai_per_1k,
+                        "top_markers": dict(ai_breakdown.most_common(4)),
+                    },
+                })
+
+        if not is_meta_file and (ch_pronoun_hits + ch_calque_hits + ch_ai_hits) >= 4:
+            style_hotspots.append({
+                "file": fname,
+                "pronoun_calques": ch_pronoun_hits,
+                "translationese": ch_calque_hits,
+                "ai_tells": ch_ai_hits,
+                "total": ch_pronoun_hits + ch_calque_hits + ch_ai_hits,
+            })
 
         # 5. Track competing domain term variants across the book
         for group, variants in COMPETING_TERM_GROUPS.items():
@@ -469,6 +558,13 @@ def audit_epub_exceptions(
             "p2_polish": sev_counts.get("P2_POLISH", 0),
             "code_paras_skipped": sum(c.get("code_paras_skipped", 0) for c in vi_chapters),
             "book_wide_repeated_english_parentheticals": book_repeated_parens,
+            "style_health": {
+                "generic_pronoun_calques": style_pronoun_total,
+                "chapters_with_pronoun_calques": style_pronoun_chapters,
+                "translationese_hits": style_trans_total,
+                "ai_tell_hits": style_ai_total,
+                "top_hotspot_chapters": sorted(style_hotspots, key=lambda x: -x["total"])[:5],
+            },
         },
         "exceptions": sorted(
             exceptions,
