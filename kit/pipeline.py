@@ -53,6 +53,7 @@ def run_pipeline(
             require_source=require_source,
             tone_style=gate_tone,
             keep_en_path=keep_en_path,
+            stitched_strips_merged=img_res.get("strips_merged", 0),
         )
         audit_res = audit_epub_exceptions(
             candidate_path,
@@ -87,7 +88,11 @@ def run_pipeline(
         "verification_status": gate_res["verification_status"],
         "rolled_back": rolled_back,
         "failed_candidate_path": saved_candidate,
-        "images": {"stitched": img_res["stitched_count"], "dedup": img_res["bilingual_dedup_count"]},
+        "images": {
+            "stitched": img_res["stitched_count"],
+            "strips_merged": img_res.get("strips_merged", 0),
+            "dedup": img_res["bilingual_dedup_count"],
+        },
         "typography": typo_res,
         "toc_repaired": {
             "ncx": len(toc_res["repaired_ncx"]),

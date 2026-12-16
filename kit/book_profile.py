@@ -63,7 +63,11 @@ VOICE_PRESETS = {
 
 TERMINOLOGY_POLICIES = {
     "translate": "Translate domain concepts into natural, consistent Vietnamese; add original English in parentheses only on first mention when genuinely helpful.",
-    "keep_en_technical": "KEEP established English domain terms, frameworks, knowledge areas, techniques, and applied practices verbatim in English; translate only surrounding prose into natural Vietnamese.",
+    "keep_en_technical": (
+        "KEEP established English domain terms, frameworks, knowledge areas, metrics, acronyms, and product/system/behavioral concepts "
+        "(including short contextual terms like event, trigger, workflow, funnel, touchpoint, churn, onboarding, KPI, NPS, CES, CSAT) "
+        "verbatim in English whenever used as specialized terminology; translate only surrounding prose into natural Vietnamese."
+    ),
     "bilingual_first_use": "On first mention per section, write Vietnamese followed by the original English term in parentheses; thereafter use consistent clean Vietnamese (keep standard acronyms and code identifiers in English).",
 }
 

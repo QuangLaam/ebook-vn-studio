@@ -410,7 +410,12 @@ def _compute_segment_flow(src: dict, trn: dict) -> tuple[list[dict], list[dict]]
     return truncated, bloated
 
 
-def compare_books(source_path: str, translated_path: str, mode: str = "only") -> dict:
+def compare_books(
+    source_path: str,
+    translated_path: str,
+    mode: str = "only",
+    stitched_strips_merged: int = 0,
+) -> dict:
     """Compare original EPUB/PDF against translated EPUB across TOC, flow, numbering, and punctuation parity."""
     if not os.path.exists(source_path):
         raise FileNotFoundError(f"Source book not found: {source_path}")
@@ -459,7 +464,8 @@ def compare_books(source_path: str, translated_path: str, mode: str = "only") ->
     # 2. Flow & paragraph completeness
     book_char_ratio = round(trn["total_chars"] / max(1, src["total_chars"]), 3)
     truncated_chapters, bloated_chapters = _compute_segment_flow(src, trn)
-    img_retention_ok = True if src["img_count"] < 3 else (trn["img_count"] >= max(1, int(src["img_count"] * 0.80)))
+    effective_trn_imgs = trn["img_count"] + max(0, int(stitched_strips_merged or 0))
+    img_retention_ok = True if src["img_count"] < 3 else (effective_trn_imgs >= max(1, int(src["img_count"] * 0.80)))
     flow_ok = (
         0.65 <= book_char_ratio <= 1.85
         and len(truncated_chapters) == 0

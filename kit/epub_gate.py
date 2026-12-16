@@ -78,6 +78,7 @@ def run_epub_gate(
     keep_en_path: str | None = None,
     require_epubcheck: bool = False,
     skip_epubcheck: bool = False,
+    stitched_strips_merged: int = 0,
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
@@ -287,7 +288,12 @@ def run_epub_gate(
     }
 
     if source_path:
-        cmp = compare_books(source_path, epub_path, mode=mode)
+        cmp = compare_books(
+            source_path,
+            epub_path,
+            mode=mode,
+            stitched_strips_merged=stitched_strips_merged,
+        )
         gates["source_parity"] = {
             "ok": cmp["passed"],
             "status": "PASS" if cmp["passed"] else "FAIL",

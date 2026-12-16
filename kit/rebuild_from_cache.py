@@ -92,16 +92,54 @@ def rebuild_from_cache(input_path: str, output_path: str, mode: str = "only", ti
     }
 
 
+def clear_book_cache(input_path: str) -> dict:
+    """Safely remove ONLY the Calibre Ebook Translator SQLite cache file(s) matching input_path."""
+    import calibre.customize.ui as cui  # noqa: F401
+    from calibre_plugins.ebook_translator.lib.cache import TranslationCache
+    from calibre_plugins.ebook_translator.lib.config import get_config
+    from calibre_plugins.ebook_translator.lib.utils import uid
+
+    cfg = get_config()
+    engine_name = cfg.get("translate_engine") or "DeepSeek"
+    merge_length = str(cfg.get("merge_length") or 3000)
+    cache_dir = TranslationCache.cache_path
+
+    removed: list[str] = []
+    checked_cids: set[str] = set()
+    for eng in (engine_name, "DeepSeek", "Gemini", "Google(Free)", "ChatGPT"):
+        for ml in (merge_length, "0", "1800", "2000", "3000", "4000", "5000"):
+            cid = uid(input_path + eng + "Vietnamese" + ml + "")
+            if cid in checked_cids:
+                continue
+            checked_cids.add(cid)
+            cf = os.path.join(cache_dir, f"{cid}.db")
+            if os.path.exists(cf):
+                os.remove(cf)
+                removed.append(cf)
+    return {
+        "input_path": input_path,
+        "action": "clear_cache",
+        "removed_count": len(removed),
+        "removed_files": removed,
+    }
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Rebuild EPUB from existing Ebook Translator cache (zero API calls).")
+    parser = argparse.ArgumentParser(description="Rebuild EPUB from existing Ebook Translator cache (zero API calls) or clear cache for one specific book.")
     parser.add_argument("--input", required=True, help="Original source EPUB or PDF path.")
-    parser.add_argument("--output", required=True, help="Destination EPUB path.")
+    parser.add_argument("--output", default=None, help="Destination EPUB path (required unless --clear-cache is set).")
     parser.add_argument("--mode", choices=("only", "below"), default="only", help="Translation position mode.")
     parser.add_argument("--title", default=None, help="Optional custom output title.")
+    parser.add_argument("--clear-cache", action="store_true", help="Delete ONLY the SQLite translation cache for --input so Calibre translates it fresh.")
     parser.add_argument("--json", action="store_true", help="Output JSON summary.")
     args = parser.parse_args()
 
-    res = rebuild_from_cache(args.input, args.output, mode=args.mode, title=args.title)
+    if args.clear_cache:
+        res = clear_book_cache(args.input)
+    else:
+        if not args.output:
+            parser.error("--output is required unless --clear-cache is set.")
+        res = rebuild_from_cache(args.input, args.output, mode=args.mode, title=args.title)
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
     else:

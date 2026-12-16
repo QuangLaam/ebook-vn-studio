@@ -38,7 +38,7 @@ Always read the canonical `SKILL.md` (and linked workflow/reference doc) before 
 3. **100% Offline `kit/` Runtime:** NEVER add network imports (`urllib`, `requests`, `httpx`, `aiohttp`, `socket`, `http.client`) inside `kit/*.py` (enforced by `.githooks/pre-commit`). Always run `kit/*.py` through Calibre's signed Python runtime (`/Applications/calibre.app/Contents/MacOS/calibre-debug -e kit/<script>.py -- <args>`), never bare system `python3` (which lacks Calibre's bundled `lxml`/EPUB stack).
 4. **Ebook Quality Gates:**
    - Run `pdf_intake.py --strict --json` before feeding any `.pdf` into Calibre; if blocked, verify offline environment and convert with `pdf_docling_epub.py` (or `pdf_to_clean_epub.py`) first.
-   - Enforce Rule #0 (`extract_glossary.py` + `book_profile.py --apply-calibre` + `doctor_and_patch.py --check --json`) before translation.
+   - Enforce Rule #0 (**FIRST step before clicking Translate in Calibre**: optional `polish_typography.py --clean-source`, `extract_glossary.py`, `book_profile.py --apply-calibre` with Tier-1 `keep_en_technical` when specialized/product/behavioral terms like `event` should remain in English, and `doctor_and_patch.py --check --json`; use `rebuild_from_cache.py --clear-cache` when re-translating a specific book).
    - Run transactional `pipeline.py ... --require-source --json` and `epub_gate.py --strict --json` before delivering any translated EPUB to Boox or Apple Books.
 5. **Boox OS 4.x Hardware Safety:**
    - NEVER disable `com.onyx.android.ksync` and NEVER `pm disable-user` or background-lock `com.onyx.kreader` (breaks Boox Library shelf & cover scanner; use `am force-stop` + KOReader as default reader instead).

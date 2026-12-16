@@ -233,9 +233,11 @@ def heal_epub_images(epub_path: str, bilingual: bool = False) -> dict:
                     zout.writestr(item, zin.read(item.filename))
 
     shutil.move(tmp_path, epub_path)
+    strips_merged = sum(max(0, len(g.get("strips", [])) - 1) for g in stitched_groups)
     return {
         "epub": epub_path,
         "stitched_count": len(stitched_groups),
+        "strips_merged": strips_merged,
         "stitched_groups": stitched_groups,
         "bilingual_dedup_count": dedup_count,
         "css_updated": css_updated,
