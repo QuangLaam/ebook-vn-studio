@@ -51,6 +51,9 @@ def _collect_blocks(el) -> list[tuple[str, object]]:
     tag = localname(el).lower()
     if tag in SKIP_SUBTREE_TAGS:
         return out
+    cls_tokens = set((el.get("class") or "").split())
+    if (tag == "div" and "toc" in cls_tokens) or (tag == "ol" and "toc-root" in cls_tokens):
+        return out
     if tag in LEAF_BLOCKS:
         out.append((tag, el))
         return out
@@ -208,7 +211,8 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
         spine_files, ncx_files = _resolve_spine_and_ncx(zf, namelist)
         toc_entries = _extract_toc(zf, ncx_files, spine_files)
 
-        for fname in spine_files:
+        total_spine_cnt = len(spine_files)
+        for sp_idx, fname in enumerate(spine_files):
             try:
                 root = parse_xml_safe(zf.read(fname))
             except Exception:
@@ -228,6 +232,23 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
 
             ch_imgs = 0
             ch_real_imgs = 0
+            first_h_txt = ""
+            for el in body.iter():
+                if isinstance(el.tag, str) and localname(el).lower() in ("h1", "h2"):
+                    t_h = " ".join("".join(el.itertext()).split()).strip()
+                    if t_h:
+                        first_h_txt = t_h
+                        break
+            is_inbook_toc_page = bool(
+                (total_spine_cnt < 8 or sp_idx < max(8, int(total_spine_cnt * 0.35)))
+                and body.find(f".//{{{XHTML_NS}}}h2") is None
+                and body.find(f".//{{{XHTML_NS}}}h3") is None
+                and re.match(
+                    r"^(?:mục\s+lục(?:\s+tóm\s+tắt|\s+chi\s+tiết)?|table\s+of\s+contents|contents\s+at\s+a\s+glance|contents)$",
+                    first_h_txt,
+                    re.IGNORECASE,
+                )
+            )
             for el in body.iter():
                 if not isinstance(el.tag, str):
                     continue
@@ -246,7 +267,7 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
                             ch_real_imgs += 1
                     else:
                         ch_real_imgs += 1
-                elif lname == "table":
+                elif lname == "table" and not is_inbook_toc_page:
                     total_tables += 1
                 elif lname == "pre":
                     total_code_blocks += 1
@@ -298,7 +319,7 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
                 if m_seq and "toc-" not in cls and not is_code_blk:
                     seq_candidates.append((b_idx, int(m_seq.group(1))))
 
-                if role == "translated" and tag == "p" and t_len >= 120 and not is_code_blk:
+                if tag == "p" and t_len >= 120 and not is_code_blk:
                     if not any(k in cls for k in ("toc", "heading", "subheading", "list-", "caption", "glossary")):
                         if not re.search(r"https?://\S+$", txt):
                             long_prose_count += 1
@@ -328,6 +349,7 @@ def extract_epub_model(epub_path: str, role: str, mode: str = "only") -> dict:
                 "chars": ch_chars,
                 "blocks": ch_blocks,
                 "imgs": ch_imgs,
+                "is_toc_page": is_inbook_toc_page,
             })
 
     return {
@@ -359,7 +381,7 @@ def _compute_segment_flow(src: dict, trn: dict) -> tuple[list[dict], list[dict]]
 
     if len(src["chapters"]) == len(trn["chapters"]) and len(src["chapters"]) > 0:
         for sc, tc in zip(src["chapters"], trn["chapters"]):
-            if sc["chars"] < 500:
+            if sc["chars"] < 500 or sc.get("is_toc_page") or tc.get("is_toc_page"):
                 continue
             ratio = round(tc["chars"] / sc["chars"], 3)
             entry = {"src_file": sc["file"], "trn_file": tc["file"], "src_chars": sc["chars"], "trn_chars": tc["chars"], "ratio": ratio}
@@ -471,9 +493,10 @@ def compare_books(source_path: str, translated_path: str, mode: str = "only") ->
     numbering_ok = token_recall >= 0.75 and excess_seq_gaps <= 2
 
     # 4. Punctuation & dialogue parity
+    src_abrupt_rate = round(len(src["abrupt_endings"]) / max(1, src["long_prose_count"]), 4)
     abrupt_rate = round(len(trn["abrupt_endings"]) / max(1, trn["long_prose_count"]), 4)
     q_retention = round(trn["question_marks"] / src["question_marks"], 3) if src["question_marks"] >= 10 else 1.0
-    punct_ok = abrupt_rate <= 0.05 and q_retention >= 0.60
+    punct_ok = abrupt_rate <= max(0.05, src_abrupt_rate + 0.02) and q_retention >= 0.60
 
     checks = {
         "toc_parity": {

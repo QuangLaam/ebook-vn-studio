@@ -485,7 +485,7 @@ run_push_book() {
   # Chống chép trùng theo MD5 trên toàn bộ /sdcard/Books (trừ khi truyền --force)
   if [[ "$force_push" == "0" ]]; then
     local dup_match
-    dup_match="$(adb shell "md5sum /sdcard/Books/*.epub /sdcard/Books/*.pdf 2>/dev/null" | tr -d '\r' | awk -v m="$local_md5" '$1 == m { $1=""; sub(/^ +/, ""); print; exit }')"
+    dup_match="$(adb shell "md5sum /sdcard/Books/*.epub /sdcard/Books/*.pdf 2>/dev/null || true" | tr -d '\r' | awk -v m="$local_md5" '$1 == m { $1=""; sub(/^ +/, ""); print; exit }')"
     if [[ -n "$dup_match" ]]; then
       echo "SKIP (ĐÃ TỒN TẠI, MD5=${local_md5}): ${dup_match}"
       if [[ "$do_rescan" == "1" ]]; then

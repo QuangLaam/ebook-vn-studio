@@ -701,6 +701,22 @@ def stage1_intake_and_clean(
             pix.save(cover_file)
             if os.path.isfile(cover_file) and os.path.getsize(cover_file) > 0:
                 cover_path = cover_file
+
+        pdf_toc: list[list] = []
+        try:
+            raw_toc = doc.get_toc() or []
+            for entry in raw_toc:
+                if not isinstance(entry, (list, tuple)) or len(entry) < 3:
+                    continue
+                lvl, ttl, pg = int(entry[0]), str(entry[1] or "").strip(), int(entry[2] or 0)
+                if not ttl or lvl < 1:
+                    continue
+                if page_range is not None and pg > 0:
+                    if pg < page_range[0] or pg > page_range[1]:
+                        continue
+                pdf_toc.append([lvl, ttl, pg])
+        except Exception:
+            pdf_toc = []
     finally:
         doc.close()
 
@@ -712,6 +728,7 @@ def stage1_intake_and_clean(
         "cover_path": cover_path,
         "pdf_meta": pdf_meta,
         "page_count": page_count,
+        "pdf_toc": pdf_toc,
     }
 
 
@@ -886,11 +903,412 @@ def _resolve_safe_local_image(src: str, html_dir: str, work_dir: str) -> tuple[s
     return None
 
 
+def _norm_heading_key(text: str) -> str:
+    """Normalize heading/TOC text for deterministic matching."""
+    norm = unicodedata.normalize("NFKC", text or "").lower()
+    return re.sub(r"[^a-z0-9]+", " ", norm).strip()
+
+
+def _unwrap_docling_page_divs(body) -> int:
+    """Unwrap top-level Docling `<div class="page">` containers so Pandoc sees top-level headings."""
+    from lxml import etree
+
+    unwrapped = 0
+    changed = True
+    while changed:
+        changed = False
+        children = list(body)
+        for child in children:
+            if not isinstance(child.tag, str):
+                continue
+            tag = child.tag.split("}", 1)[-1].lower()
+            if tag != "div":
+                continue
+            cls_tokens = set((child.get("class") or "").lower().split())
+            has_heading = any(
+                isinstance(el.tag, str)
+                and el.tag.split("}", 1)[-1].lower() in ("h1", "h2", "h3", "h4", "h5", "h6")
+                for el in child
+            )
+            if "page" not in cls_tokens and not (len(children) == 1 and has_heading):
+                continue
+            idx = body.index(child)
+            lead_text = (child.text or "").strip()
+            tail_text = child.tail or ""
+            sub_children = list(child)
+            if lead_text:
+                p_el = etree.Element("p")
+                p_el.text = lead_text
+                body.insert(idx, p_el)
+                idx += 1
+            for sub in sub_children:
+                child.remove(sub)
+                body.insert(idx, sub)
+                idx += 1
+            if tail_text.strip():
+                if idx > 0:
+                    prev = body[idx - 1]
+                    prev.tail = (prev.tail or "") + tail_text
+                else:
+                    body.text = (body.text or "") + tail_text
+            body.remove(child)
+            unwrapped += 1
+            changed = True
+            break
+    return unwrapped
+
+
+def _align_headings_to_pdf_toc(
+    body,
+    pdf_toc: list[list],
+    page_count: int,
+) -> dict:
+    """Align flat Docling headings to the source PDF outline hierarchy when available."""
+    heading_tags = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+    entries: list[tuple[int, str, int]] = []
+    for item in pdf_toc or []:
+        if not isinstance(item, (list, tuple)) or len(item) < 3:
+            continue
+        lvl = int(item[0])
+        raw_title = str(item[1] or "").strip()
+        pg = int(item[2] or 0)
+        if raw_title and lvl >= 1:
+            entries.append((lvl, raw_title, pg))
+
+    if len(entries) < 5:
+        return {"applied": False, "matched": 0, "target": len(entries)}
+
+    # Drop lone root book-title bookmark wrapper (e.g., L1: Book Title, L2: Parts, L3: Chapters)
+    l1_count = sum(1 for lvl, _, _ in entries if lvl == 1)
+    l2_count = sum(1 for lvl, _, _ in entries if lvl == 2)
+    if l1_count == 1 and l2_count >= 3:
+        entries = [(lvl - 1, ttl, pg) for lvl, ttl, pg in entries if lvl >= 2]
+
+    min_lvl = min(lvl for lvl, _, _ in entries)
+    if min_lvl > 1:
+        entries = [(lvl - (min_lvl - 1), ttl, pg) for lvl, ttl, pg in entries]
+    # Clamp TOC hierarchy depth to 1..4 so unmatched minor headings cleanly sit at h5 (or h4)
+    entries = [(min(4, max(1, lvl)), ttl, pg) for lvl, ttl, pg in entries]
+
+    # Collect headings and their cumulative character offsets in body
+    headings: list[tuple[object, str, float]] = []
+    total_chars = 0
+    for el in body.iter():
+        if not isinstance(el.tag, str):
+            continue
+        tag = el.tag.split("}", 1)[-1].lower()
+        if tag in heading_tags:
+            txt = " ".join("".join(el.itertext()).split()).strip()
+            headings.append((el, _norm_heading_key(txt), float(total_chars)))
+        if el.text:
+            total_chars += len(el.text)
+        if el.tail:
+            total_chars += len(el.tail)
+
+    if not headings:
+        return {"applied": False, "matched": 0, "target": len(entries)}
+
+    denom = float(max(1, total_chars))
+    h_records = [(el, key, offset / denom) for el, key, offset in headings]
+
+    prefix_re = re.compile(
+        r"^(?P<prefix>chapter\s+\d+|part\s+[ivxlcdm\d]+|appendix\s+[a-z0-9]+|introduction|\d+)\s+(?P<rest>.+)$"
+    )
+
+    matches: list[tuple[int, int, str, str | None, int | None]] = []
+    cursor = 0
+    total_entries = len(entries)
+    prev_valid_pg = 0
+
+    for e_idx, (lvl, raw_title, pg) in enumerate(entries):
+        nt = _norm_heading_key(raw_title)
+        if not nt:
+            continue
+        m_pre = prefix_re.match(nt)
+        nt_prefix = m_pre.group("prefix") if m_pre else None
+        nt_suffix = m_pre.group("rest").strip() if m_pre else ""
+        if len(nt_suffix) < 4:
+            nt_suffix = ""
+
+        has_trustworthy_pg = page_count > 0 and pg > 0 and pg >= prev_valid_pg
+        if has_trustworthy_pg:
+            prev_valid_pg = pg
+            expected_frac = max(0.0, min(1.0, (pg - 1) / float(page_count)))
+            max_dist = 0.35
+        else:
+            expected_frac = e_idx / float(max(1, total_entries))
+            max_dist = 1.0
+
+        best: tuple[float, int, str | None, int | None] | None = None
+        for h_idx in range(cursor, len(h_records)):
+            el, h_key, h_frac = h_records[h_idx]
+            if not h_key:
+                continue
+            dist = abs(h_frac - expected_frac)
+            if dist > max_dist:
+                continue
+
+            match_penalty: float | None = None
+            suffix_prefix: str | None = None
+            merge_next_idx: int | None = None
+
+            if h_key == nt:
+                match_penalty = 0.0
+            elif nt_suffix and h_key == nt_suffix:
+                match_penalty = 0.02
+                suffix_prefix = nt_prefix
+            else:
+                # Check 2-line split heading (adjacent sibling heading in DOM)
+                next_pair_key = ""
+                if h_idx + 1 < len(h_records):
+                    next_el, next_key, _ = h_records[h_idx + 1]
+                    if el.getnext() is next_el and next_key:
+                        next_pair_key = f"{h_key} {next_key}"
+                if next_pair_key and (next_pair_key == nt or (nt_suffix and next_pair_key == nt_suffix)):
+                    match_penalty = 0.03
+                    suffix_prefix = nt_prefix if next_pair_key == nt_suffix else None
+                    merge_next_idx = h_idx + 1
+                elif len(h_key) >= 16 and (
+                    nt.startswith(h_key + " ") or (nt_suffix and nt_suffix.startswith(h_key + " "))
+                ):
+                    match_penalty = 0.05
+                    suffix_prefix = nt_prefix if (nt_suffix and nt_suffix.startswith(h_key + " ")) else None
+                    # Also absorb immediate next sibling if it completes the split title
+                    if h_idx + 1 < len(h_records):
+                        next_el, next_key, _ = h_records[h_idx + 1]
+                        target_str = nt_suffix if suffix_prefix else nt
+                        if el.getnext() is next_el and next_key and target_str.endswith(next_key):
+                            merge_next_idx = h_idx + 1
+
+            if match_penalty is None:
+                continue
+            score = dist + match_penalty
+            if best is None or score < best[0]:
+                best = (score, h_idx, suffix_prefix, merge_next_idx)
+
+        if best is not None:
+            _score, chosen_idx, suffix_prefix, merge_next_idx = best
+            matches.append((chosen_idx, lvl, raw_title, suffix_prefix, merge_next_idx))
+            cursor = (merge_next_idx if merge_next_idx is not None else chosen_idx) + 1
+
+    if len(matches) < max(3, int(len(entries) * 0.40)):
+        return {"applied": False, "matched": len(matches), "target": len(entries)}
+
+    max_lvl = max(lvl for _, lvl, _, _, _ in matches)
+    demote_tag = f"h{min(6, max_lvl + 1)}"
+    matched_indices = {
+        h_idx: (lvl, raw_title, suffix_prefix, merge_next_idx)
+        for h_idx, lvl, raw_title, suffix_prefix, merge_next_idx in matches
+    }
+    absorbed_next = {m_next for _, _, _, _, m_next in matches if m_next is not None}
+
+    to_remove: list[object] = []
+    for h_idx, (el, _h_key, _h_frac) in enumerate(h_records):
+        if h_idx in absorbed_next:
+            to_remove.append(el)
+            continue
+        info = matched_indices.get(h_idx)
+        if info is None:
+            el.tag = demote_tag
+            continue
+        lvl, raw_title, suffix_prefix, merge_next_idx = info
+        el.tag = f"h{lvl}"
+        should_set_full_title = merge_next_idx is not None
+        if suffix_prefix:
+            prev = el.getprevious()
+            if prev is not None and isinstance(prev.tag, str):
+                prev_key = _norm_heading_key(" ".join("".join(prev.itertext()).split()))
+                if prev_key == suffix_prefix:
+                    to_remove.append(prev)
+            should_set_full_title = True
+        if should_set_full_title:
+            for sub in list(el):
+                el.remove(sub)
+            el.text = raw_title
+
+    for orphan in to_remove:
+        parent = orphan.getparent()
+        if parent is not None:
+            parent.remove(orphan)
+
+    h1_cnt = sum(1 for _, lvl, _, _, _ in matches if lvl == 1)
+    h2_cnt = sum(1 for _, lvl, _, _, _ in matches if lvl == 2)
+    split_level = 2 if (h1_cnt >= 1 and h2_cnt >= 3) else 1
+    toc_depth = min(4, max(2, max_lvl))
+
+    return {
+        "applied": True,
+        "matched": len(matches),
+        "target": len(entries),
+        "max_level": max_lvl,
+        "split_level": split_level,
+        "toc_depth": toc_depth,
+        "merged_prefix_orphans": len(to_remove),
+    }
+
+
+def _structure_flat_headings_heuristically(body) -> dict:
+    """When a PDF has no bookmarks and Docling emits 60+ flat headings, infer Part/Chapter hierarchy."""
+    heading_tags = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+    headings = [
+        el
+        for el in body.iter()
+        if isinstance(el.tag, str) and el.tag.split("}", 1)[-1].lower() in heading_tags
+    ]
+    if len(headings) < 60:
+        return {"applied": False}
+
+    part_re = re.compile(r"(?i)^part\s+(?:[ivxlcdm]+|\d+)\b")
+    chap_re = re.compile(r"(?i)^chapter\s+\d+\b")
+    bare_chap_re = re.compile(r"(?i)^chapter\s+\d+[:.\s-]*$")
+    matter_re = re.compile(
+        r"(?i)^(?:introduction|preface|foreword|conclusion|epilogue|acknowledgements?|"
+        r"about\s+the\s+authors?|contents\s+at\s+a\s+glance|table\s+of\s+contents|"
+        r"appendix(?:\s+[a-z0-9]+)?(?:\s*[:.-].*)?|index|glossary|bibliography)$"
+    )
+    callout_re = re.compile(
+        r"(?i)^(?:in\s+this\s+chapter|tip|remember|warning|technical\s+stuff|sidebar|note|example)s?$"
+    )
+
+    major_indices: set[int] = set()
+    for idx, el in enumerate(headings):
+        txt = " ".join("".join(el.itertext()).split()).strip()
+        if part_re.match(txt) or chap_re.match(txt) or matter_re.match(txt):
+            major_indices.add(idx)
+
+    chap_hits = sum(
+        1
+        for idx in major_indices
+        if chap_re.match(" ".join("".join(headings[idx].itertext()).split()).strip())
+    )
+    if chap_hits < 4:
+        return {"applied": False}
+
+    to_remove: list[object] = []
+    absorbed: set[int] = set()
+    for idx, el in enumerate(headings):
+        if idx in absorbed:
+            continue
+        txt = " ".join("".join(el.itertext()).split()).strip()
+        if idx in major_indices:
+            el.tag = "h1"
+            if bare_chap_re.match(txt) and idx + 1 < len(headings):
+                nxt = headings[idx + 1]
+                nxt_txt = " ".join("".join(nxt.itertext()).split()).strip()
+                if (
+                    el.getnext() is nxt
+                    and nxt_txt
+                    and not callout_re.match(nxt_txt)
+                    and (idx + 1) not in major_indices
+                    and len(nxt_txt) <= 120
+                ):
+                    for sub in list(el):
+                        el.remove(sub)
+                    el.text = f"{txt.rstrip(':-. ')}: {nxt_txt}"
+                    to_remove.append(nxt)
+                    absorbed.add(idx + 1)
+        elif callout_re.match(txt):
+            el.tag = "h4"
+        else:
+            el.tag = "h2"
+
+    for el in to_remove:
+        parent = el.getparent()
+        if parent is not None:
+            parent.remove(el)
+
+    return {
+        "applied": True,
+        "major_headings": len(major_indices),
+        "merged_bare_chapters": len(to_remove),
+        "split_level": 1,
+        "toc_depth": 2,
+    }
+
+
+def _rejoin_split_paragraphs(body) -> int:
+    """Rejoin consecutive <p> siblings broken mid-sentence across PDF page boundaries."""
+    block_tags = frozenset({"img", "table", "figure", "div", "ul", "ol", "pre", "blockquote"})
+    terminal_re = re.compile(r"""(?:[.!?…:]["'”’)\]]*)$""")
+    hyphen_break_re = re.compile(r"[A-Za-z]-$")
+    list_lead_re = re.compile(r"^(?:[\u2022•▪▸–—-]|\d+[.)]|[a-z][.)])\s+")
+
+    def _has_block_descendant(el) -> bool:
+        for sub in el.iter():
+            if sub is el or not isinstance(sub.tag, str):
+                continue
+            if sub.tag.split("}", 1)[-1].lower() in block_tags:
+                return True
+        return False
+
+    rejoined = 0
+    children = list(body)
+    idx = 0
+    while idx + 1 < len(children):
+        prev = children[idx]
+        curr = children[idx + 1]
+        if (
+            not isinstance(prev.tag, str)
+            or not isinstance(curr.tag, str)
+            or prev.tag.split("}", 1)[-1].lower() != "p"
+            or curr.tag.split("}", 1)[-1].lower() != "p"
+        ):
+            idx += 1
+            continue
+        if _has_block_descendant(prev) or _has_block_descendant(curr):
+            idx += 1
+            continue
+
+        prev_txt = " ".join("".join(prev.itertext()).split()).strip()
+        curr_txt = " ".join("".join(curr.itertext()).split()).strip()
+        if len(prev_txt) < 30 or len(curr_txt) < 10:
+            idx += 1
+            continue
+        if terminal_re.search(prev_txt) or list_lead_re.match(curr_txt):
+            idx += 1
+            continue
+
+        starts_lower = curr_txt[0].islower()
+        comma_or_dash_cont = prev_txt.endswith((",", ";", "-", "—")) and curr_txt[0].isalpha()
+        if not (starts_lower or comma_or_dash_cont):
+            idx += 1
+            continue
+
+        # Merge curr cleanly into prev, preserving inline tags (<em>, <strong>, <a>, etc.)
+        dehyphen = bool(hyphen_break_re.search(prev_txt)) and starts_lower
+        sep = "" if dehyphen else " "
+
+        if len(prev) == 0:
+            base = (prev.text or "").rstrip()
+            if dehyphen and base.endswith("-"):
+                base = base[:-1]
+            prev.text = base + sep + (curr.text or "").lstrip()
+        else:
+            last_child = prev[-1]
+            tail = (last_child.tail or "").rstrip()
+            if dehyphen and tail.endswith("-"):
+                tail = tail[:-1]
+            last_child.tail = tail + sep + (curr.text or "").lstrip()
+
+        for sub in list(curr):
+            curr.remove(sub)
+            prev.append(sub)
+
+        body.remove(curr)
+        children.pop(idx + 1)
+        rejoined += 1
+        # Keep idx pointing at prev in case a sentence spanned 3 fragments
+
+    return rejoined
+
+
 def _sanitize_docling_html(
     raw_html_path: str,
     work_dir: str,
     title: str,
     lang: str = "en",
+    pdf_toc: list[list] | None = None,
+    page_count: int = 0,
 ) -> tuple[str, dict]:
     """Sanitize Docling HTML against XSS/SSRF/remote trackers/path escapes and normalize headings."""
     from lxml import etree, html as lxml_html
@@ -910,7 +1328,14 @@ def _sanitize_docling_html(
         "dangerous_uris_removed": 0,
         "remote_images_removed": 0,
         "broken_local_images_removed": 0,
+        "page_wrappers_unwrapped": 0,
+        "split_paragraphs_rejoined": 0,
         "headings_promoted": False,
+        "toc_alignment_applied": False,
+        "toc_aligned_headings": 0,
+        "toc_target_entries": 0,
+        "split_level": 1,
+        "toc_depth": 3,
     }
 
     html_dir = os.path.dirname(os.path.abspath(raw_html_path))
@@ -987,21 +1412,42 @@ def _sanitize_docling_html(
         if removed_el:
             continue
 
-    # 3. Promote h2..h6 by one level if no h1 exists, so Pandoc --split-level=1 builds chapters/TOC
-    h_counts = Counter(
-        el.tag.split("}", 1)[-1].lower()
-        for el in body.iter()
-        if isinstance(el.tag, str)
-        and el.tag.split("}", 1)[-1].lower() in ("h1", "h2", "h3", "h4", "h5", "h6")
-    )
-    if h_counts["h1"] == 0 and h_counts["h2"] > 0:
-        promote_map = {"h2": "h1", "h3": "h2", "h4": "h3", "h5": "h4", "h6": "h5"}
-        for el in body.iter():
-            if isinstance(el.tag, str):
-                t = el.tag.split("}", 1)[-1].lower()
-                if t in promote_map:
-                    el.tag = promote_map[t]
-        stats["headings_promoted"] = True
+    # 2b. Unwrap Docling's top-level `<div class="page">` wrapper so Pandoc sees real chapter headings
+    stats["page_wrappers_unwrapped"] = _unwrap_docling_page_divs(body)
+
+    # 2c. Rejoin paragraphs broken mid-sentence across PDF page boundaries
+    stats["split_paragraphs_rejoined"] = _rejoin_split_paragraphs(body)
+
+    # 3. Align headings to source PDF outline when available; otherwise promote h2..h6 if no h1 exists
+    toc_align = _align_headings_to_pdf_toc(body, pdf_toc or [], page_count=page_count)
+    if toc_align.get("applied"):
+        stats["toc_alignment_applied"] = True
+        stats["toc_aligned_headings"] = int(toc_align.get("matched", 0))
+        stats["toc_target_entries"] = int(toc_align.get("target", 0))
+        stats["split_level"] = int(toc_align.get("split_level", 1))
+        stats["toc_depth"] = int(toc_align.get("toc_depth", 3))
+    else:
+        heur = _structure_flat_headings_heuristically(body)
+        if heur.get("applied"):
+            stats["headings_promoted"] = True
+            stats["split_level"] = int(heur.get("split_level", 1))
+            stats["toc_depth"] = int(heur.get("toc_depth", 2))
+            stats["heuristic_major_headings"] = int(heur.get("major_headings", 0))
+        else:
+            h_counts = Counter(
+                el.tag.split("}", 1)[-1].lower()
+                for el in body.iter()
+                if isinstance(el.tag, str)
+                and el.tag.split("}", 1)[-1].lower() in ("h1", "h2", "h3", "h4", "h5", "h6")
+            )
+            if h_counts["h1"] == 0 and h_counts["h2"] > 0:
+                promote_map = {"h2": "h1", "h3": "h2", "h4": "h3", "h5": "h4", "h6": "h5"}
+                for el in body.iter():
+                    if isinstance(el.tag, str):
+                        t = el.tag.split("}", 1)[-1].lower()
+                        if t in promote_map:
+                            el.tag = promote_map[t]
+                stats["headings_promoted"] = True
 
     # 4. Normalize text nodes to Unicode NFC
     for el in body.iter():
@@ -1189,6 +1635,8 @@ def stage3_sanitize_and_pandoc(
     author: str,
     lang: str = "en",
     cover_path: str | None = None,
+    pdf_toc: list[list] | None = None,
+    page_count: int = 0,
 ) -> dict:
     """Sanitize Docling HTML and assemble EPUB3 strictly via `pandoc --sandbox`."""
     pandoc_path = _find_pandoc()
@@ -1203,11 +1651,15 @@ def stage3_sanitize_and_pandoc(
         work_dir=work_dir,
         title=title,
         lang=lang,
+        pdf_toc=pdf_toc,
+        page_count=page_count,
     )
 
     tmp_epub_name = "assembled.epub"
     tmp_epub = os.path.join(work_dir, tmp_epub_name)
     sanitized_name = os.path.basename(sanitized_html_path)
+    split_level = int(san_stats.get("split_level", 1))
+    toc_depth = int(san_stats.get("toc_depth", 3))
 
     # Invoke Pandoc strictly under `--sandbox` (PandocPure: zero network, zero disk resource reads).
     # Validated local figures were converted to raster data URIs so Pandoc extracts them cleanly
@@ -1218,8 +1670,8 @@ def stage3_sanitize_and_pandoc(
         "--from=html",
         "--to=epub3",
         "--toc",
-        "--toc-depth=3",
-        "--split-level=1",
+        f"--toc-depth={toc_depth}",
+        f"--split-level={split_level}",
         f"--resource-path={work_dir}",
         f"--metadata=title:{title}",
         f"--metadata=author:{author}",
@@ -1500,6 +1952,8 @@ def convert_pdf_to_epub(
             author=final_author,
             lang=final_lang,
             cover_path=s1["cover_path"],
+            pdf_toc=s1.get("pdf_toc"),
+            page_count=s1["page_count"],
         )
 
     # Stage 4: Post-build structural & security validation

@@ -42,7 +42,8 @@ def rebuild_from_cache(input_path: str, output_path: str, mode: str = "only", ti
         return orig_get(self, key, default)
 
     Configuration.get = patched_get
-    tmp_out = output_path + ".rebuild.tmp"
+    base, ext = os.path.splitext(output_path)
+    tmp_out = f"{base}.rebuild{ext or '.epub'}"
     if os.path.exists(tmp_out):
         os.remove(tmp_out)
 

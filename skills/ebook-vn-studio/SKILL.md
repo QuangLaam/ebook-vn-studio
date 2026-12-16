@@ -46,6 +46,10 @@ If exit code is 2 (`BLOCK_NEEDS_CLEAN_PRE_EPUB` or `BLOCK_SCANNED_NEEDS_OCR`), v
 # 2. Convert PDF to clean EPUB3 (auto-redacts watermarks, extracts figures/tables, omits FURNITURE, pandoc --sandbox):
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/pdf_docling_epub.py -- \
   "<source_pdf>" --output "<clean_source.epub>" [--page-range 1-5] [--ocr] --json
+
+# 3. Optional pre-translation OCR source hygiene (strips OCR symbol/droplet junk, broken list prefixes, heading artifacts BEFORE translating):
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/polish_typography.py -- \
+  "<clean_source.epub>" --clean-source --json
 ```
 *(For specialized BABOK-style multi-column layouts, `python3 ~/ebook-vn-studio/kit/pdf_to_clean_epub.py` remains available as a deterministic PyMuPDF fallback.)*
 
@@ -94,12 +98,12 @@ To export a Vietnamese-only (`only`) or bilingual (`below`) EPUB from a book alr
 ```
 Then run `pipeline.py` on `<output_epub>` with `--source "<source_epub_or_pdf>"`.
 
-### 5. Standalone 9-Gate Verification
+### 5. Standalone 10-Gate Verification
 ```bash
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/epub_gate.py -- \
   "<epub_path>" --mode only --source "<source_epub_or_pdf>" --strict --json
 ```
-Checks 9 gates: `zip_and_xml_valid`, `zero_active_threats`, `zero_raw_placeholders`, `untranslated_en_check`, `zero_mega_blobs`, `zero_sliced_strips`, `toc_integrity`, `design_101_layout` (includes `--tone-style old|new` consistency, zero Mojibake `ENC001`, and 134-letter embedded `.ttf`/`.otf` `cmap` verification), and `source_parity`.
+Checks 10 gates: `zip_and_xml_valid`, `zero_active_threats`, `zero_raw_placeholders`, `untranslated_en_check`, `zero_mega_blobs`, `zero_sliced_strips`, `toc_integrity`, `design_101_layout` (Blitz+Readium foundation, `--tone-style old|new`, zero Mojibake `ENC001`, 134-letter embedded font `cmap`), `source_parity`, and `epub_conformance` (per-chapter foundation link coverage, CSS AST color/slider safety, and official offline W3C `epubcheck`).
 
 ### 6. Exception-Only Bilingual Audit (Risk-Based Revision Triage)
 Isolate ONLY high-risk chapters/paragraphs (suspected silent truncation, untranslated English leaks, missing numeric facts, repeated `(English)` glossary clutter, translationese hotspots, terminology variant drift):

@@ -44,7 +44,7 @@ def run_pipeline(
             source_path=source_path,
             tone_style=tone_style,
         )
-        toc_res = inspect_and_repair_toc(candidate_path, repair_broken_anchors=True)
+        toc_res = inspect_and_repair_toc(candidate_path, repair_broken_anchors=True, source_path=source_path)
         gate_tone = tone_style if tone_style in ("old", "new") else "old"
         gate_res = run_epub_gate(
             candidate_path,
@@ -94,6 +94,10 @@ def run_pipeline(
             "html": len(toc_res["repaired_html_links"]),
             "degraded_anchors": toc_res.get("degraded_anchors_count", 0),
             "nav_toc": toc_res.get("rebuilt_nav_toc", 0),
+            "inbook_toc": toc_res.get("rebuilt_inbook_toc", 0),
+            "flattened_html_toc_restored": toc_res.get("restored_flattened_html_toc", 0),
+            "empty_lists_removed": toc_res.get("empty_lists_removed", 0),
+            "toc_tree_fixes": toc_res.get("toc_tree_fixes", 0),
         },
         "gate": gate_res,
         "audit": audit_res["summary"],

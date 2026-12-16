@@ -27,11 +27,21 @@ RESPONSIVE_IMG_END = "/* End Responsive image & figure containment fix */"
 RESPONSIVE_IMG_CSS = f"""
 {RESPONSIVE_IMG_START}
 img:not(.inline):not([class^="inline"]):not([class*=" inline"]), svg {{
-  max-width: 100% !important;
-  max-height: 82vh !important;
+  max-width: 100%;
+  max-height: 82vh;
   object-fit: contain;
-  page-break-inside: avoid !important;
-  break-inside: avoid !important;
+  page-break-inside: avoid;
+  break-inside: avoid;
+}}
+figure.icon-figure img {{
+  max-width: 56px !important;
+  width: auto;
+  height: auto;
+}}
+table.icon-legend td.icon-cell img {{
+  width: 48px;
+  max-width: 48px !important;
+  height: auto;
 }}
 img.stitched-figure {{
   width: auto !important;

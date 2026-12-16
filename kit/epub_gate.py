@@ -16,10 +16,12 @@ if REPO_ROOT not in sys.path:
 
 from kit.code_guard import extract_prose_without_code, is_bibliography_or_citation, is_code_element
 from kit.compare_books import compare_books
+from kit.css_foundation import is_dark_neutral_color, is_light_neutral_color
+from kit.epub_conformance import run_epub_conformance
 from kit.extract_glossary import load_keep_en_terms
 from kit.fix_toc import inspect_and_repair_toc
 from kit.heal_images import ink_spans, resolve_img_path, spans_overlap
-from kit.polish_typography import HARDCODED_BG_WHITE, HARDCODED_FG_BLACK, COLOR_CLEAN_TAGS
+from kit.polish_typography import COLOR_CLEAN_TAGS
 from kit.security import (
     DANGEROUS_TAGS,
     DANGEROUS_URI_PREFIXES,
@@ -41,9 +43,9 @@ def _has_hardcoded_bw_style(style: str) -> bool:
         prop, val = part.split(":", 1)
         p_l = prop.strip().lower()
         v_l = re.sub(r"\s*!important\s*$", "", val.strip().lower())
-        if p_l == "color" and v_l in HARDCODED_FG_BLACK:
+        if p_l == "color" and is_dark_neutral_color(v_l):
             return True
-        if p_l in ("background", "background-color") and v_l in HARDCODED_BG_WHITE:
+        if p_l in ("background", "background-color") and is_light_neutral_color(v_l):
             return True
     return False
 
@@ -74,6 +76,8 @@ def run_epub_gate(
     require_source: bool = False,
     tone_style: str = DEFAULT_TONE_STYLE,
     keep_en_path: str | None = None,
+    require_epubcheck: bool = False,
+    skip_epubcheck: bool = False,
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"EPUB not found: {epub_path}")
@@ -233,7 +237,7 @@ def run_epub_gate(
         if any(bname in blk for blk in font_face_blocks):
             active_incomplete_vi_fonts += 1
 
-    toc_report = inspect_and_repair_toc(epub_path, repair_broken_anchors=False)
+    toc_report = inspect_and_repair_toc(epub_path, repair_broken_anchors=False, source_path=source_path)
     en_ratio_ok = (len(en_prose_paras) <= 5) or (total_paras > 0 and (len(en_prose_paras) / total_paras) < 0.01)
     detached_ratio_ok = (detached_punct_paras / max(1, vi_paras)) <= 0.02
     tone_ratio_ok = (non_conforming_tone_words / max(1, vi_paras)) <= 0.005
@@ -302,6 +306,12 @@ def run_epub_gate(
             "note": "Pass --source <orig.epub|pdf> to run 1-1 source-vs-translation parity check",
         }
 
+    gates["epub_conformance"] = run_epub_conformance(
+        epub_path,
+        require_epubcheck=require_epubcheck,
+        skip_epubcheck=skip_epubcheck,
+    )
+
     passed = all(g["ok"] for g in gates.values())
     if not passed:
         verification_status = "FAIL"
@@ -324,11 +334,13 @@ def run_epub_gate(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run 9-gate security, Design 101, and source-parity check on Vietnamese EPUB.")
+    parser = argparse.ArgumentParser(description="Run 10-gate security, Design 101, EPUBCheck conformance, and source-parity check on Vietnamese EPUB.")
     parser.add_argument("epub_path", help="Path to target EPUB file.")
     parser.add_argument("--mode", choices=("only", "bilingual"), default="only", help="Expected edition mode.")
     parser.add_argument("--source", default=None, help="Optional original EPUB/PDF for 1-1 parity verification.")
     parser.add_argument("--require-source", action="store_true", help="Fail gate if --source is omitted.")
+    parser.add_argument("--require-epubcheck", action="store_true", help="Fail gate if official W3C epubcheck binary is not installed.")
+    parser.add_argument("--skip-epubcheck", action="store_true", help="Skip external W3C epubcheck binary and run offline conformance checks only.")
     parser.add_argument(
         "--tone-style",
         choices=("old", "new"),
@@ -351,6 +363,8 @@ def main():
         require_source=args.require_source,
         tone_style=args.tone_style,
         keep_en_path=args.keep_en,
+        require_epubcheck=args.require_epubcheck,
+        skip_epubcheck=args.skip_epubcheck,
     )
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
