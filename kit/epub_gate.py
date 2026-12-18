@@ -109,7 +109,11 @@ def run_epub_gate(
     detached_punct_paras = 0
     flattened_lists = 0
     mojibake_paras = 0
+    ocr_gibberish_paras = 0
     non_conforming_tone_words = 0
+    _vi_lo = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
+    _vi_up = _vi_lo.upper()
+    _ocr_gibberish_re = re.compile(rf"(?:[{_vi_lo}][{_vi_up}][{_vi_lo}{_vi_up}]+|[{_vi_lo}{_vi_up}]+[{_vi_up}][{_vi_lo}])")
     css_texts = []
 
     with zipfile.ZipFile(epub_path, "r") as zf:
@@ -221,6 +225,8 @@ def run_epub_gate(
                         ling = inspect_tone_and_encoding(prose_txt, expected_style=tone_style)
                         if ling["mojibake_hits"] > 0:
                             mojibake_paras += 1
+                        if _ocr_gibberish_re.search(prose_txt):
+                            ocr_gibberish_paras += 1
                         non_conforming_tone_words += ling["non_conforming_tone_words"]
                         br_count = len(p.findall(f".//{{{XHTML_NS}}}br"))
                         if br_count >= 4 and len(txt) >= 500:
@@ -277,6 +283,7 @@ def run_epub_gate(
                 and detached_ratio_ok
                 and flattened_lists == 0
                 and mojibake_paras == 0
+                and ocr_gibberish_paras == 0
                 and tone_ratio_ok
                 and active_incomplete_vi_fonts == 0
             ),
@@ -289,6 +296,7 @@ def run_epub_gate(
             "flattened_lists": flattened_lists,
             "tone_style": tone_style,
             "mojibake_paras": mojibake_paras,
+            "ocr_gibberish_paras": ocr_gibberish_paras,
             "non_conforming_tone_words": non_conforming_tone_words,
             "embedded_fonts_checked": font_report["fonts_checked"],
             "active_incomplete_vi_fonts": active_incomplete_vi_fonts,

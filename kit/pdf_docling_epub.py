@@ -588,13 +588,35 @@ def _estimate_deskew_angle(pil_img) -> float:
     return best_angle
 
 
+def _crop_white_margins(pil_img, pad_px: int = 28):
+    """CleanShot-style tight text-region crop: trim excessive outer white margins so OCR gets larger glyphs."""
+    from PIL import ImageOps
+
+    gray = pil_img.convert("L")
+    # Invert so ink (> 18) becomes non-zero; threshold light scanner paper noise (< 18 -> 0)
+    inv = ImageOps.invert(gray).point(lambda p: 255 if p > 22 else 0)
+    bbox = inv.getbbox()
+    if not bbox:
+        return pil_img, False
+    w, h = pil_img.size
+    x0 = max(0, bbox[0] - pad_px)
+    y0 = max(0, bbox[1] - pad_px)
+    x1 = min(w, bbox[2] + pad_px)
+    y1 = min(h, bbox[3] + pad_px)
+    cw, ch = x1 - x0, y1 - y0
+    # Only crop when it meaningfully trims >= 12% area while keeping a valid content block
+    if cw < w * 0.25 or ch < h * 0.20 or (cw * ch) > (w * h * 0.88):
+        return pil_img, False
+    return pil_img.crop((x0, y0, x1, y1)), True
+
+
 def _enhance_scanned_pdf(
     doc,
     fitz,
     work_dir: str,
     page_range: tuple[int, int] | None = None,
 ) -> tuple[str, dict]:
-    """Deskew, contrast-boost, and rebuild scanned pages into a sterile pixel-only PDF."""
+    """Deskew, CleanShot-style margin-crop, contrast-boost, and rebuild scanned pages into a sterile pixel-only PDF."""
     from PIL import Image, ImageFilter, ImageOps
 
     out_pdf = os.path.join(work_dir, "enhanced_scans.pdf")
@@ -605,6 +627,7 @@ def _enhance_scanned_pdf(
 
     enhanced_pages = 0
     deskewed_pages = 0
+    cropped_pages = 0
     try:
         for pno in range(start_idx, end_idx):
             page = doc[pno]
@@ -615,20 +638,27 @@ def _enhance_scanned_pdf(
             pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
             img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
-            # Keep Page 1 cover color intact; deskew + contrast/sharpen content pages for OCR
+            # Keep Page 1 cover color intact; deskew + margin-crop + contrast/sharpen content pages for OCR
+            out_w, out_h = rect.width, rect.height
             if pno > 0:
                 ang = _estimate_deskew_angle(img)
                 if abs(ang) >= 0.5:
                     img = img.rotate(ang, resample=Image.BICUBIC, fillcolor=(255, 255, 255))
                     deskewed_pages += 1
+                img, did_crop = _crop_white_margins(img, pad_px=28)
+                if did_crop:
+                    cropped_pages += 1
+                    # Keep natural aspect ratio scaled to target page width for clean Docling layout
+                    out_h = max(100.0, rect.width * (img.height / max(1, img.width)))
                 img = ImageOps.autocontrast(img, cutoff=1)
                 img = img.filter(ImageFilter.SHARPEN)
                 enhanced_pages += 1
 
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=92, optimize=True)
-            new_page = clean_doc.new_page(width=rect.width, height=rect.height)
-            new_page.insert_image(rect, stream=buf.getvalue())
+            new_rect = fitz.Rect(0, 0, out_w, out_h)
+            new_page = clean_doc.new_page(width=out_w, height=out_h)
+            new_page.insert_image(new_rect, stream=buf.getvalue())
 
         clean_doc.save(out_pdf, deflate=True, garbage=3)
     finally:
@@ -637,6 +667,7 @@ def _enhance_scanned_pdf(
     return out_pdf, {
         "enhanced_pages": enhanced_pages,
         "deskewed_pages": deskewed_pages,
+        "cropped_pages": cropped_pages,
         "sterile_pixel_rebuild": True,
     }
 
@@ -1470,7 +1501,7 @@ def _rejoin_split_paragraphs(body) -> int:
         if len(prev_txt) < 30 or len(curr_txt) < 10:
             idx += 1
             continue
-        if terminal_re.search(prev_txt) or list_lead_re.match(curr_txt):
+        if (terminal_re.search(prev_txt) and not re.search(r"\((?:\.\.\.|…)\)\s*$", prev_txt)) or list_lead_re.match(curr_txt):
             idx += 1
             continue
 

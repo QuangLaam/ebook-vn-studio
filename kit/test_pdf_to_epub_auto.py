@@ -25,6 +25,7 @@ from kit.pdf_to_epub_auto import (
     choose_conversion_route,
     detect_book_language,
 )
+from kit.polish_typography import clean_ocr_quote_gibberish, rejoin_ellipsis_splits
 
 
 def _make_synthetic_epub(path: str, chapters: list[list[str]]) -> None:
@@ -178,6 +179,32 @@ def run_tests() -> dict:
         "footnotes": footnotes,
         "rejoined": rejoined,
         "remaining_p_count": len(remaining_ps),
+    }
+
+    # 6. OCR quote gibberish + Vietnamese ơ/ở/ợ apostrophe repairs + (...) split rejoin
+    ns = "http://www.w3.org/1999/xhtml"
+    body3 = etree.Element(f"{{{ns}}}body")
+    sec3 = etree.SubElement(body3, f"{{{ns}}}section")
+    p1 = etree.SubElement(sec3, f"{{{ns}}}p")
+    p1.text = 'tiếng Anh:ồẬồto teach" — Cẩm nang đư\' c kết hợ\'p b\' lẽ chất lư\' ng rất tốt.ạẠạạ'
+    p2 = etree.SubElement(sec3, f"{{{ns}}}p")
+    p2.text = "Giá trị của giáo dục (...)"
+    p3 = etree.SubElement(sec3, f"{{{ns}}}p")
+    p3.text = "không phải là học thuộc lòng."
+    fixes_ocr = clean_ocr_quote_gibberish(body3)
+    merged_el = rejoin_ellipsis_splits(body3)
+    ps3 = ["".join(el.itertext()).strip() for el in sec3.findall(f"{{{ns}}}p")]
+    results["test_6_ocr_quote_and_vi_apos_repairs"] = {
+        "ok": (
+            fixes_ocr >= 6
+            and merged_el == 1
+            and len(ps3) == 2
+            and 'tiếng Anh: "to teach"' in ps3[0]
+            and "được kết hợp bởi lẽ chất lượng rất tốt.\"" in ps3[0]
+            and "giáo dục (...) không phải là học thuộc lòng." in ps3[1]
+        ),
+        "fixes_ocr": fixes_ocr,
+        "merged_ellipsis": merged_el,
     }
 
     passed = all(v.get("ok") for v in results.values())

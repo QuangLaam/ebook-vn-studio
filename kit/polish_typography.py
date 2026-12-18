@@ -1118,6 +1118,141 @@ def clean_double_list_bullets(body) -> int:
     return cleaned
 
 
+def clean_ocr_quote_gibberish(body) -> int:
+    """Repair Vision OCR misreads of curved quotes into impossible mixed-case Vietnamese vowel clusters
+    (e.g., 'tiếng Anh:ồẬồto teach\"' -> 'tiếng Anh: \"to teach\"', 'tư duy.ạẠạạ' -> 'tư duy.\"')
+    and stray mid-word uppercase accented vowels (e.g., 'sỞ' -> 'sở')."""
+    vi_lo = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
+    vi_up = vi_lo.upper()
+    vi_all = vi_lo + vi_up
+    # 2..6 accented vowels containing at least one uppercase accented vowel (impossible in real VN/EN prose)
+    cluster_re = re.compile(rf"(?:[{vi_all}]*[{vi_up}][{vi_all}]+|[{vi_all}]+[{vi_up}][{vi_all}]*)")
+    # Single lowercase consonant + single uppercase accented vowel as a standalone/short glitch (e.g. 'sỞ')
+    glitch_cap_re = re.compile(rf"\b([bcdfghklmnpqrstvwxzđ])([{vi_up}])\b")
+    # Opening quote with stray space right after space/colon: 'giữa " dạy"' -> 'giữa "dạy"'
+    open_quote_space_re = re.compile(rf'([\s:(])"\s+([A-Za-z{vi_lo}{vi_up}])')
+    # High-confidence Vietnamese OCR apostrophe-dropped ơ/ở/ợ/ư/ự repairs
+    vi_apos_rules = (
+        (re.compile(r"\b([Đđ])ư['’]\s*c\b"), r"\1ược"),
+        (re.compile(r"\b([Đđ])ượ['’]\s*c\b"), r"\1ược"),
+        (re.compile(r"\b([Ll])ư['’]\s*ng\b"), r"\1ượng"),
+        (re.compile(r"\b([Ll])ượ['’]\s*ng\b"), r"\1ượng"),
+        (re.compile(r"\b([Hh])ợ['’]\s*p\b"), r"\1ợp"),
+        (re.compile(r"\b([Ll])ợ['’]\s*i\b"), r"\1ợi"),
+        (re.compile(r"\b([Nn])hư['’]\s*ng\b"), r"\1hưng"),
+        (re.compile(r"\b([Nn])gư['’]\s*i\b"), r"\1gười"),
+        (re.compile(r"\b([Dd])ự['’]\s*ng\b"), r"\1ựng"),
+        (re.compile(r"\b([Ll])ự['’]\s*c\b"), r"\1ực"),
+        (re.compile(r"\b([Vv])ự['’]\s*c\b"), r"\1ực"),
+        (re.compile(r"\b([Tt])r['’]\s*ờng\b"), r"\1rường"),
+        (re.compile(r"\b([Cc])u['’]\s*c\b"), r"\1uộc"),
+        (re.compile(r"\b([Ll])ư['’]\s*t\b"), r"\1ượt"),
+        (re.compile(r"\b([Bb])['’]\s+(lẽ|những|chất|vì|cách|các|một)\b"), r"\1ởi \2"),
+    )
+
+    def _fix_text(text: str) -> tuple[str, int]:
+        if not text:
+            return text, 0
+        fixes = 0
+
+        def _rep_cluster(m: re.Match) -> str:
+            nonlocal fixes
+            tok = m.group(0)
+            # Must be >= 2 chars and strictly accented vowels (already enforced by regex),
+            # skip valid all-caps Vietnamese words by requiring either mixed case or attached to lower/punct
+            start, end = m.start(), m.end()
+            has_lo = any(c in vi_lo for c in tok)
+            has_up = any(c in vi_up for c in tok)
+            before = text[start - 1] if start > 0 else ""
+            after = text[end] if end < len(text) else ""
+            if not (has_lo and has_up) and not (len(tok) >= 2 and (before.islower() or after.isalpha())):
+                return tok
+            fixes += 1
+            if after and after.isalpha():
+                # Opening quote before a word
+                if before and not before.isspace() and before not in '(["':
+                    return ' "'
+                return '"'
+            # Closing quote at end of word/sentence
+            return '"'
+
+        out = cluster_re.sub(_rep_cluster, text)
+
+        def _rep_glitch(m: re.Match) -> str:
+            nonlocal fixes
+            fixes += 1
+            return m.group(1) + m.group(2).lower()
+
+        out = glitch_cap_re.sub(_rep_glitch, out)
+        # Clean stray space after opening quote only when balanced/safe
+        out2, n_q = open_quote_space_re.subn(r'\1"\2', out)
+        if n_q:
+            fixes += n_q
+            out = out2
+        # Repair high-confidence Vietnamese ơ/ở/ợ apostrophe-drop OCR glitches
+        for pat_a, rep_a in vi_apos_rules:
+            out_a, n_a = pat_a.subn(rep_a, out)
+            if n_a:
+                fixes += n_a
+                out = out_a
+        return out, fixes
+
+    total_fixes = 0
+    for el in body.iter():
+        if not isinstance(el.tag, str) or is_code_element(el):
+            continue
+        if el.text:
+            new_t, n = _fix_text(el.text)
+            if n:
+                el.text = new_t
+                total_fixes += n
+        if el.tail:
+            new_t, n = _fix_text(el.tail)
+            if n:
+                el.tail = new_t
+                total_fixes += n
+    return total_fixes
+
+
+def rejoin_ellipsis_splits(body) -> int:
+    """Rejoin consecutive <p> siblings split right after '(...)' or '(…)' when the next <p> starts lowercase."""
+    ellipsis_end_re = re.compile(r"\((?:\.\.\.|…)\)\s*$")
+    merged = 0
+    for container in [body] + list(body.iter()):
+        if not isinstance(container.tag, str) or localname(container) not in ("body", "section", "div", "article"):
+            continue
+        children = list(container)
+        idx = 0
+        while idx + 1 < len(children):
+            prev = children[idx]
+            curr = children[idx + 1]
+            if (
+                not isinstance(prev.tag, str)
+                or not isinstance(curr.tag, str)
+                or localname(prev) != "p"
+                or localname(curr) != "p"
+            ):
+                idx += 1
+                continue
+            prev_txt = " ".join("".join(prev.itertext()).split()).strip()
+            curr_txt = " ".join("".join(curr.itertext()).split()).strip()
+            if prev_txt and curr_txt and ellipsis_end_re.search(prev_txt) and curr_txt[0].islower():
+                if len(prev) == 0:
+                    prev.text = (prev.text or "").rstrip() + " " + (curr.text or "").lstrip()
+                else:
+                    last_child = prev[-1]
+                    last_child.tail = (last_child.tail or "").rstrip() + " " + (curr.text or "").lstrip()
+                for sub in list(curr):
+                    curr.remove(sub)
+                    prev.append(sub)
+                container.remove(curr)
+                children.pop(idx + 1)
+                merged += 1
+                continue
+            idx += 1
+    return merged
+
+
 def strip_symbol_font_garbage(body) -> int:
     """Remove OCR/symbol-font divider & margin-icon garbage paragraphs
     (e.g., '@', '¢', '2', "' 2282868 6", ': 2 ¢ @ & @', '®@2ee6', '@@e@e¢e? ee')."""
@@ -1543,6 +1678,8 @@ def polish_epub(
                 summary["false_headings_demoted"] += demote_false_headings(body, toc_anchor_ids)
                 summary["double_bullets_cleaned"] += clean_double_list_bullets(body)
                 summary["symbol_garbage_removed"] += strip_symbol_font_garbage(body)
+                summary["symbol_garbage_removed"] += clean_ocr_quote_gibberish(body)
+                summary["split_paragraphs_merged"] += rejoin_ellipsis_splits(body)
                 summary["icon_legend_unstacked"] += unstack_icon_legend_strips(zin, name, body, extra_files)
                 summary["small_icons_styled"] += tag_small_icon_figures(zin, name, body)
 
