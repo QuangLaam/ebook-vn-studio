@@ -31,23 +31,32 @@ See [references/design-101-ebook-vi.md](references/design-101-ebook-vi.md) for t
 
 ## Core Workflows
 
-### 0a. Pre-PDF Intake Gate & Universal Offline PDF-to-Clean-EPUB (Mandatory for `.pdf` Sources)
-Inspect any PDF independently of `ebook-convert` for watermarks, dropped vector diagrams, scanned pages, and untagged tables before translating:
+### 0a. One-Command Zero-Error PDF-to-EPUB Workflow (`pdf_to_epub_auto.py` — Recommended Default)
+For any `.pdf` source (Vietnamese or English, digital-text or scanned), prefer the unified 100% offline orchestrator `pdf_to_epub_auto.py` instead of manually choosing between Calibre and Docling:
 ```bash
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/pdf_to_epub_auto.py -- \
+  "<source_pdf>" --output "<clean_output.epub>" --lang auto --profile nonfiction [--push-boox] --json
+```
+What it guarantees automatically:
+- **Deterministic PDF Routing (`pdf_intake.py`):** Clean digital-text PDFs (`READY_FOR_DIRECT_TRANSLATION`, `scanned_ratio < 0.15`) route directly through Calibre `ebook-convert` (with Page-1 cover + Vietnamese/English chapter TOC XPath) so native paragraphs are preserved 1:1 without Docling mega-paragraph gluing; scanned, watermarked, or diagram/table-heavy PDFs route through `pdf_docling_epub.py` with automatic pre-OCR scan deskew + contrast boost + sterile pixel-only rebuild, Apple Vision `vi-VT` OCR for Vietnamese scans, running header/footer stripping, footnote preservation, and Vietnamese/English major-heading hierarchy (preventing 100+ single-page chapter explosions).
+- **Design 101 + 10-Gate + Readability Sanity Gate:** Runs transactional `pipeline.py` (with `--source <pdf>` parity when text exists, Design 101 layout, and `epubcheck`) plus blocks any output exhibiting mega-paragraph walls (`> 2,000` chars) or single-page chapter explosions before committing the final EPUB.
+- **Optional 1-Shot Boox Delivery (`--push-boox`):** Clears stale KOReader `cr3cache`, pushes with MD5 verification, and automatically runs Boox Library & cover rescan.
+
+*(Manual low-level override when debugging or building a pre-translation English clean source:)*
+```bash
+# 1. Pre-PDF intake check:
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/pdf_intake.py -- \
   "<source_pdf>" --strict --json
-```
-If exit code is 2 (`BLOCK_NEEDS_CLEAN_PRE_EPUB` or `BLOCK_SCANNED_NEEDS_OCR`), verify the isolated offline Docling + Pandoc sandbox environment (`workspace/docling-venv`, zero-pickle `workspace/docling-models`, CVE guards `docling-core >= 2.48.4` & `PyMuPDF > 1.27.0`, Apple Vision `ocrmac`, `pandoc --sandbox`) and build a clean pre-translation EPUB3 via `pdf_docling_epub.py` (works via `calibre-debug` auto-delegation or directly via `workspace/docling-venv/bin/python`):
-```bash
-# 1. Verify offline Docling + Pandoc security readiness:
+
+# 2. Verify offline Docling + Pandoc security readiness:
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/pdf_docling_epub.py -- \
   --check-env --json
 
-# 2. Convert PDF to clean EPUB3 (auto-redacts watermarks, extracts figures/tables, omits FURNITURE, pandoc --sandbox):
+# 3. Direct Docling conversion (auto-activates Apple Vision vi-VT OCR when --lang vi):
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/pdf_docling_epub.py -- \
-  "<source_pdf>" --output "<clean_source.epub>" [--page-range 1-5] [--ocr] --json
+  "<source_pdf>" --output "<clean_source.epub>" --lang vi [--page-range 1-5] [--ocr] --json
 
-# 3. Optional pre-translation OCR source hygiene (strips OCR symbol/droplet junk, broken list prefixes, heading artifacts BEFORE translating):
+# 4. Optional pre-translation OCR source hygiene:
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/polish_typography.py -- \
   "<clean_source.epub>" --clean-source --json
 ```

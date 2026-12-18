@@ -204,7 +204,15 @@ def run_epub_gate(
                         continue
                     prose_txt = extract_prose_without_code(p)
                     no_urls = re.sub(r"https?://\S+", "", prose_txt)
-                    if p.get("lang") == "vi":
+                    if (p.get("lang") or "").lower().startswith("vi") or (
+                        bool(
+                            re.search(
+                                r"[ăâđêôơưàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵ]",
+                                prose_txt,
+                                re.IGNORECASE,
+                            )
+                        )
+                    ):
                         vi_paras += 1
                         if not unicodedata.is_normalized("NFC", prose_txt):
                             non_nfc_paras += 1

@@ -46,6 +46,10 @@ _BIBLIO_PATTERNS = (
     re.compile(r"^[A-Z][a-zA-Z’'-]+,\s+[A-Z]\.(?:\s*[A-Z]\.)?.*\(\d{4}[a-z]?\)"),
     re.compile(r"\b(?:ISBN|ISSN|DOI|doi\.org|University\s+Press|Publishing|Publishers|Ed\.|Eds\.|Vol\.|pp\.\s*\d+)\b"),
     re.compile(r"\(\d{4}\)\.\s+[A-Z][^.]+\.\s+[A-Z]"),
+    # Numbered endnote citations: "4. Eric M. Jackson, The PayPal Wars: ..." or '12. Author, “Title”' or "27. site.com/path"
+    re.compile(r"^\d{1,3}\.\s+(?:(?:[A-Z][A-Za-z’'.-]+\s*){1,4},\s*(?:[“\"][^”\"]+[”\"]|[A-Z][^,]+:)|[“\"][A-Z][^”\"]+[”\"]|[a-z0-9.-]+\.(?:com|org|edu|net|io)/\S+)"),
+    # ALL-CAPS mathematical/business formula lines (e.g. "VIRALITY = PAYLOAD × CONVERSION RATE × FREQUENCY")
+    re.compile(r"^[(\s]*[A-Z0-9][A-Z0-9\s+()/&-]+[×=][A-Z0-9\s×=+()/&-]+$"),
 )
 
 

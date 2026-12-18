@@ -366,7 +366,17 @@ def _is_html_toc_file(hname: str, root, ncx_toc_files: set[str]) -> bool:
     bname = posixpath.basename(hname).lower()
     if "nav" in bname:
         return False
-    if hname in ncx_toc_files or bname in ("toc.xhtml", "toc.html", "contents.xhtml", "contents.html"):
+    # Back-of-book index / backmatter files (e.g. b01.xhtml, index.xhtml) can have their
+    # NCX label mistranslated from "Index" to "Mục lục"; never treat them as HTML TOCs
+    # unless they explicitly declare a <div class="toc"> container.
+    is_backmatter_index = (
+        "index" in bname
+        or "idx" in bname
+        or bool(re.match(r"^b\d+(?:_|\.)", bname))
+    )
+    if not is_backmatter_index and (
+        hname in ncx_toc_files or bname in ("toc.xhtml", "toc.html", "contents.xhtml", "contents.html")
+    ):
         return True
     body = root.find(f"./{{{XHTML_NS}}}body")
     if body is None:
@@ -416,7 +426,24 @@ def _extract_source_toc_tree(
         t_file = posixpath.normpath(posixpath.join(src_hdir, fname)) if src_hdir else posixpath.normpath(fname)
         if t_file not in html_map:
             # Try matching by basename if EPUB directory layout shifted (e.g. OEBPS/ vs root)
-            b_match = next((k for k in html_map if posixpath.basename(k) == posixpath.basename(t_file)), None)
+            base_name = posixpath.basename(t_file)
+            b_match = next((k for k in html_map if posixpath.basename(k) == base_name), None)
+            if not b_match:
+                # Calibre splits large chapters into <stem>_split_000.xhtml, _split_001.xhtml, ...
+                stem, ext = posixpath.splitext(base_name)
+                split_matches = sorted(
+                    k for k in html_map
+                    if posixpath.basename(k).startswith(stem + "_split_")
+                    and posixpath.basename(k).endswith(ext)
+                )
+                if split_matches:
+                    if frag:
+                        b_match = next(
+                            (k for k in split_matches if frag in id_map.get(k, set())),
+                            split_matches[0],
+                        )
+                    else:
+                        b_match = split_matches[0]
             if not b_match:
                 continue
             t_file = b_match
@@ -642,6 +669,24 @@ def inspect_and_repair_toc(
                         sb = posixpath.basename(sn).lower()
                         if "toc" in sb or "contents" in sb or sn in ncx_toc_files:
                             sroot = parse_xml_safe(zsrc.read(sn))
+                            # Guard against source Index/Glossary files whose NCX label was
+                            # mistranslated to "Mục lục" in Vietnamese.
+                            sbody = sroot.find(f"./{{{XHTML_NS}}}body")
+                            src_first_h = ""
+                            if sbody is not None:
+                                for el in sbody.iter():
+                                    if isinstance(el.tag, str) and localname(el).lower() in ("h1", "h2"):
+                                        txt = " ".join("".join(el.itertext()).split()).strip()
+                                        if txt:
+                                            src_first_h = txt
+                                            break
+                            if src_first_h and re.match(
+                                r"^(?:index|subject\s+index|author\s+index|glossary|bibliography)$",
+                                src_first_h,
+                                re.IGNORECASE,
+                            ):
+                                ncx_toc_files.discard(sn)
+                                continue
                             s_a = sum(
                                 1
                                 for a in sroot.findall(f".//{{{XHTML_NS}}}a")
@@ -790,6 +835,14 @@ def inspect_and_repair_toc(
                     continue
                 href = (a.get("href") or "").strip()
                 if not href or href.startswith(("http://", "https://", "mailto:", "tel:")):
+                    continue
+                if href.lower().startswith("kindle:"):
+                    if repair_broken_anchors:
+                        del a.attrib["href"]
+                        repaired_html_links.append({"file": hname, "old": href, "new": "(removed)"})
+                        hchanged = True
+                    else:
+                        broken_html_links.append({"file": hname, "href": href, "reason": "non_registered_kindle_uri"})
                     continue
                 if href.startswith("#"):
                     frag = href[1:]

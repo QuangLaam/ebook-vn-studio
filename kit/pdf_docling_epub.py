@@ -158,6 +158,13 @@ th, td {
 th {
   font-weight: bold;
 }
+.footnote {
+  font-size: 0.9em;
+  line-height: 1.45;
+  margin: 0.6em 0 0.8em 0.6em;
+  padding-left: 0.65em;
+  border-left: 2px solid #888;
+}
 pre, code {
   font-family: monospace;
   font-size: 0.9em;
@@ -537,6 +544,103 @@ def _sanitize_metadata_value(val: str | None, fallback: str) -> str:
 # ---------------------------------------------------------------------------
 # Stage 1: Pre-PDF Intake + Surgical Watermark Pre-Clean (PyMuPDF)
 # ---------------------------------------------------------------------------
+def _estimate_deskew_angle(pil_img) -> float:
+    """Fast pure-PIL horizontal-projection deskew estimator (-3.0..+3.0 deg in 0.5 deg steps)."""
+    from PIL import Image
+
+    gray = pil_img.convert("L")
+    w, h = gray.size
+    if w < 100 or h < 100:
+        return 0.0
+    scale = min(1.0, 420.0 / max(w, h))
+    small = gray.resize((max(32, int(w * scale)), max(32, int(h * scale))), Image.BILINEAR)
+
+    def _row_variance(im) -> float:
+        sw, sh = im.size
+        data = im.tobytes()
+        # Invert so dark ink has high weight; measure variance of row ink sums
+        row_sums = []
+        for y in range(sh):
+            row = data[y * sw : (y + 1) * sw]
+            row_sums.append(sum(255 - b for b in row if b < 180))
+        if not row_sums:
+            return 0.0
+        mean = sum(row_sums) / len(row_sums)
+        return sum((v - mean) ** 2 for v in row_sums) / len(row_sums)
+
+    base_score = _row_variance(small)
+    if base_score <= 0.0:
+        return 0.0
+
+    best_angle = 0.0
+    best_score = base_score
+    for step in (-6, -5, -4, -3, -2, -1, 1, 2, 3, 4, 5, 6):
+        ang = step * 0.5
+        rot = small.rotate(ang, resample=Image.BILINEAR, fillcolor=255)
+        sc = _row_variance(rot)
+        if sc > best_score:
+            best_score = sc
+            best_angle = ang
+
+    # Require >= 3% projection-variance gain before rotating so straight scans stay untouched
+    if best_score < base_score * 1.03:
+        return 0.0
+    return best_angle
+
+
+def _enhance_scanned_pdf(
+    doc,
+    fitz,
+    work_dir: str,
+    page_range: tuple[int, int] | None = None,
+) -> tuple[str, dict]:
+    """Deskew, contrast-boost, and rebuild scanned pages into a sterile pixel-only PDF."""
+    from PIL import Image, ImageFilter, ImageOps
+
+    out_pdf = os.path.join(work_dir, "enhanced_scans.pdf")
+    clean_doc = fitz.open()
+    page_count = len(doc)
+    start_idx = (page_range[0] - 1) if page_range else 0
+    end_idx = min(page_count, page_range[1]) if page_range else page_count
+
+    enhanced_pages = 0
+    deskewed_pages = 0
+    try:
+        for pno in range(start_idx, end_idx):
+            page = doc[pno]
+            rect = page.rect
+            longest = max(1.0, rect.width, rect.height)
+            # Target ~200 DPI equivalent (capped at 2200px longest side for speed & memory safety)
+            scale = min(2.6, 2200.0 / longest)
+            pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+            img = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+
+            # Keep Page 1 cover color intact; deskew + contrast/sharpen content pages for OCR
+            if pno > 0:
+                ang = _estimate_deskew_angle(img)
+                if abs(ang) >= 0.5:
+                    img = img.rotate(ang, resample=Image.BICUBIC, fillcolor=(255, 255, 255))
+                    deskewed_pages += 1
+                img = ImageOps.autocontrast(img, cutoff=1)
+                img = img.filter(ImageFilter.SHARPEN)
+                enhanced_pages += 1
+
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=92, optimize=True)
+            new_page = clean_doc.new_page(width=rect.width, height=rect.height)
+            new_page.insert_image(rect, stream=buf.getvalue())
+
+        clean_doc.save(out_pdf, deflate=True, garbage=3)
+    finally:
+        clean_doc.close()
+
+    return out_pdf, {
+        "enhanced_pages": enhanced_pages,
+        "deskewed_pages": deskewed_pages,
+        "sterile_pixel_rebuild": True,
+    }
+
+
 def stage1_intake_and_clean(
     pdf_path: str,
     work_dir: str,
@@ -702,6 +806,23 @@ def stage1_intake_and_clean(
             if os.path.isfile(cover_file) and os.path.getsize(cover_file) > 0:
                 cover_path = cover_file
 
+        scan_enhance_stats = {
+            "enhanced_pages": 0,
+            "deskewed_pages": 0,
+            "sterile_pixel_rebuild": False,
+        }
+        scanned_ratio = float(intake.get("scanned_ratio", 0.0) or 0.0)
+        if scanned_ratio >= 0.15 and page_count > 0:
+            try:
+                working_pdf, scan_enhance_stats = _enhance_scanned_pdf(
+                    doc=doc,
+                    fitz=fitz,
+                    work_dir=work_dir,
+                    page_range=page_range,
+                )
+            except Exception:
+                scan_enhance_stats["error"] = "fallback_original_pdf"
+
         pdf_toc: list[list] = []
         try:
             raw_toc = doc.get_toc() or []
@@ -729,6 +850,7 @@ def stage1_intake_and_clean(
         "pdf_meta": pdf_meta,
         "page_count": page_count,
         "pdf_toc": pdf_toc,
+        "scan_enhance": scan_enhance_stats,
     }
 
 
@@ -787,6 +909,12 @@ def stage2_docling_extract(
             "(EasyOCR is strictly prohibited)."
         )
 
+    ocr_options = (
+        OcrMacOptions(lang=["vi-VT", "en-US"])
+        if str(lang or "").strip().lower().startswith("vi")
+        else OcrMacOptions()
+    )
+
     pipeline_options = PdfPipelineOptions(
         artifacts_path=Path(models_dir),
         enable_remote_services=False,
@@ -795,7 +923,7 @@ def stage2_docling_extract(
         generate_page_images=False,
         images_scale=float(image_scale),
         do_ocr=use_ocr,
-        ocr_options=OcrMacOptions(),
+        ocr_options=ocr_options,
     )
 
     converter = DocumentConverter(
@@ -1158,13 +1286,15 @@ def _structure_flat_headings_heuristically(body) -> dict:
     if len(headings) < 60:
         return {"applied": False}
 
-    part_re = re.compile(r"(?i)^part\s+(?:[ivxlcdm]+|\d+)\b")
-    chap_re = re.compile(r"(?i)^chapter\s+\d+\b")
-    bare_chap_re = re.compile(r"(?i)^chapter\s+\d+[:.\s-]*$")
+    part_re = re.compile(r"(?i)^(?:part|phần)\s+(?:[ivxlcdm]+|\d+)\b")
+    chap_re = re.compile(r"(?i)^(?:chapter|chương)\s+(?:[ivxlcdm]+|\d+)\b")
+    bare_chap_re = re.compile(r"(?i)^(?:chapter|chương|part|phần)\s+(?:[ivxlcdm]+|\d+)[:.\s-]*$")
     matter_re = re.compile(
         r"(?i)^(?:introduction|preface|foreword|conclusion|epilogue|acknowledgements?|"
         r"about\s+the\s+authors?|contents\s+at\s+a\s+glance|table\s+of\s+contents|"
-        r"appendix(?:\s+[a-z0-9]+)?(?:\s*[:.-].*)?|index|glossary|bibliography)$"
+        r"appendix(?:\s+[a-z0-9]+)?(?:\s*[:.-].*)?|index|glossary|bibliography|"
+        r"mục\s+lục|lời\s+giới\s+thiệu|lời\s+nói\s+đầu|lời\s+tựa|dẫn\s+nhập(?:\b.*)?|"
+        r"mở\s+đầu|kết\s+luận|phụ\s+lục(?:\s+[a-z0-9]+)?(?:\s*[:.-].*)?|tài\s+liệu\s+tham\s+khảo)$"
     )
     callout_re = re.compile(
         r"(?i)^(?:in\s+this\s+chapter|tip|remember|warning|technical\s+stuff|sidebar|note|example)s?$"
@@ -1176,12 +1306,13 @@ def _structure_flat_headings_heuristically(body) -> dict:
         if part_re.match(txt) or chap_re.match(txt) or matter_re.match(txt):
             major_indices.add(idx)
 
-    chap_hits = sum(
+    struct_hits = sum(
         1
         for idx in major_indices
         if chap_re.match(" ".join("".join(headings[idx].itertext()).split()).strip())
+        or part_re.match(" ".join("".join(headings[idx].itertext()).split()).strip())
     )
-    if chap_hits < 4:
+    if struct_hits < 3 and len(major_indices) < 4:
         return {"applied": False}
 
     to_remove: list[object] = []
@@ -1224,6 +1355,81 @@ def _structure_flat_headings_heuristically(body) -> dict:
         "split_level": 1,
         "toc_depth": 2,
     }
+
+
+def _strip_running_headers_footers(body) -> int:
+    """Remove repeated running headers/footers and bare page numbers that break reading flow."""
+    bare_page_re = re.compile(
+        r"(?i)^(?:[-–—•·|\s]*(?:trang|page|p\.)?\s*\d{1,4}\s*[-–—•·|]*)$"
+    )
+    digit_strip_re = re.compile(r"\b\d{1,4}\b")
+    candidate_tags = frozenset({"p", "h2", "h3", "h4", "h5", "h6"})
+
+    def _norm_running_key(text: str) -> str:
+        t = digit_strip_re.sub("", text)
+        t = re.sub(r"[\s|\-–—•·:.,/]+", " ", t).strip().lower()
+        return t
+
+    counts: Counter[str] = Counter()
+    nodes: list[tuple[object, str, str]] = []
+    for el in list(body):
+        if not isinstance(el.tag, str):
+            continue
+        tag = el.tag.split("}", 1)[-1].lower()
+        if tag not in candidate_tags:
+            continue
+        # Never touch blocks containing images, tables, or links
+        if any(
+            isinstance(sub.tag, str)
+            and sub.tag.split("}", 1)[-1].lower() in ("img", "table", "figure", "a")
+            for sub in el.iter()
+            if sub is not el
+        ):
+            continue
+        txt = " ".join("".join(el.itertext()).split()).strip()
+        if not txt or len(txt) > 85:
+            continue
+        if bare_page_re.match(txt):
+            nodes.append((el, txt, "__BARE_PAGE__"))
+            continue
+        key = _norm_running_key(txt)
+        if 4 <= len(key) <= 75:
+            counts[key] += 1
+            nodes.append((el, txt, key))
+
+    removed = 0
+    for el, _txt, key in nodes:
+        if key == "__BARE_PAGE__" or counts.get(key, 0) >= 3:
+            parent = el.getparent()
+            if parent is not None:
+                parent.remove(el)
+                removed += 1
+    return removed
+
+
+def _tag_footnotes(body) -> int:
+    """Protect footnote blocks (<p> starting with [1]/(1)/* or explicit footnote markers) from prose merging."""
+    fn_re = re.compile(
+        r"^(?:\[\d{1,3}\]|\(\d{1,3}\)|\*+)\s+\S"
+    )
+    fn_prefix_re = re.compile(
+        r"(?i)^(?:chú\s+thích|ghi\s+chú|footnote|note)\s*\d*\s*[:.]\s+\S"
+    )
+    tagged = 0
+    for el in list(body):
+        if not isinstance(el.tag, str):
+            continue
+        tag = el.tag.split("}", 1)[-1].lower()
+        if tag != "p":
+            continue
+        txt = " ".join("".join(el.itertext()).split()).strip()
+        if not txt or len(txt) > 500:
+            continue
+        if fn_re.match(txt) or fn_prefix_re.match(txt):
+            el.tag = "div"
+            el.set("class", "footnote")
+            tagged += 1
+    return tagged
 
 
 def _rejoin_split_paragraphs(body) -> int:
@@ -1414,6 +1620,12 @@ def _sanitize_docling_html(
 
     # 2b. Unwrap Docling's top-level `<div class="page">` wrapper so Pandoc sees real chapter headings
     stats["page_wrappers_unwrapped"] = _unwrap_docling_page_divs(body)
+
+    # 2b-ii. Strip repeated running headers/footers & bare page numbers before rejoining sentences
+    stats["running_headers_footers_stripped"] = _strip_running_headers_footers(body)
+
+    # 2b-iii. Protect footnote blocks so they stay visually distinct and never merge into body prose
+    stats["footnotes_preserved"] = _tag_footnotes(body)
 
     # 2c. Rejoin paragraphs broken mid-sentence across PDF page boundaries
     stats["split_paragraphs_rejoined"] = _rejoin_split_paragraphs(body)
@@ -1932,6 +2144,11 @@ def convert_pdf_to_epub(
         final_lang = _sanitize_metadata_value(lang, "en")
 
         # Stage 2: Offline IBM Docling extraction
+        effective_page_range = (
+            None
+            if s1.get("scan_enhance", {}).get("sterile_pixel_rebuild")
+            else page_range
+        )
         s2 = stage2_docling_extract(
             working_pdf=s1["working_pdf"],
             work_dir=work_dir,
@@ -1940,7 +2157,7 @@ def convert_pdf_to_epub(
             lang=final_lang,
             image_scale=image_scale,
             ocr_mode=ocr_mode,
-            page_range=page_range,
+            page_range=effective_page_range,
         )
 
         # Stage 3: Defense-in-depth HTML sanitization + Pandoc --sandbox EPUB3
@@ -1976,6 +2193,7 @@ def convert_pdf_to_epub(
         "intake_verdict": s1["intake"].get("verdict"),
         "watermarks_redacted": s1["watermarks_redacted"],
         "watermark_pages_cleaned": s1["watermark_pages_cleaned"],
+        "scan_enhance": s1.get("scan_enhance"),
         "cover_extracted": bool(s1["cover_path"]),
         "ocr_used": s2["ocr_used"],
         "figures_extracted": s4["epub_figures"],

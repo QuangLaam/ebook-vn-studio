@@ -9,7 +9,26 @@
 2. **Lớp Chế bản Design 101 & Đối Chiếu Offline (`kit/`):** **Bắt buộc chạy trước khi chép sách lên Boox / iPad.** Chạy hoàn toàn cục bộ qua Python tích hợp của Calibre (`/Applications/calibre.app/Contents/MacOS/calibre-debug`), không gọi mạng, tự quét bỏ mã độc `<script>`/`<iframe>`/tracker, khôi phục danh sách `<ul>/<ol>` bị gộp khi truyền `--source`, dàn trang theo 5 nguyên tắc Design 101 (`fiction` / `nonfiction`), đồng nhất dấu thanh (`--tone-style old|new|keep`), kiểm Mojibake & 134 ký tự Tiếng Việt trong font `.ttf`/`.otf` nhúng, và đối chiếu 1-1 sách gốc ↔ sách dịch qua 9 cổng kiểm định.
 3. **Rà Soát Ngoại Lệ Có Chọn Lọc (`audit_exceptions.py`):** Thay vì chạy LLM thứ hai hiệu đính mù 100% sách (dễ over-editing và tốn gấp đôi API), công cụ offline khoanh vùng đúng chương/đoạn có cờ đỏ (`P0_CRITICAL`: nghi tóm tắt/cắt đoạn, rò tiếng Anh; `P1_HIGH`: rớt số liệu/năm/%, lặp ngoặc đơn tiếng Anh; `P2_POLISH`: ổ dịch sượng *translationese*, ổ "mùi AI" tiếng Việt `ai_slop_hotspot`, bẫy dịch máy chuyên ngành từ `domain_packs_vi.json`, trôi biến thể thuật ngữ) và tự xuất sẵn **Bản đồ điểm nóng toàn cuốn** (`summary.style_health`: tổng đại từ dịch sượng `anh ta/cô ta`, dịch cứng, "mùi AI" & top 5 chương nóng nhất).
 
-## Các lệnh thường dùng (`v2.1`)
+## Chuyển đổi PDF sang EPUB chuẩn hóa không lỗi (1 lệnh duy nhất)
+
+Dùng `kit/pdf_to_epub_auto.py` để tự động phân luồng đúng động cơ theo chất lượng PDF gốc, áp dụng bố cục Design 101, kiểm định 10 cổng + cổng chống gộp đoạn / xé lẻ chương, và tùy chọn đẩy thẳng lên Boox:
+
+```bash
+CALIBRE_PY="/Applications/calibre.app/Contents/MacOS/calibre-debug"
+
+# Chuyển đổi PDF -> EPUB sạch (tự chọn Calibre cho PDF chữ gốc, Docling + Apple Vision vi-VT OCR cho PDF scan/sơ đồ)
+"$CALIBRE_PY" -e ./kit/pdf_to_epub_auto.py -- \
+  "/duong/dan/sach.pdf" \
+  --output "/duong/dan/sach-sach.epub" \
+  --lang auto --profile nonfiction --json
+
+# Thêm --push-boox để tự động dọn cache cũ, chép lên Boox Go 6 và quét lại Thư viện & ảnh bìa ngay sau khi đạt 10/10 cổng
+"$CALIBRE_PY" -e ./kit/pdf_to_epub_auto.py -- \
+  "/duong/dan/sach.pdf" \
+  --lang auto --profile nonfiction --push-boox --json
+```
+
+## Các lệnh thường dùng (`v2.2`)
 
 ```bash
 CALIBRE_PY="/Applications/calibre.app/Contents/MacOS/calibre-debug"

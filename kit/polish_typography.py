@@ -314,20 +314,35 @@ def strip_old_editorial_css(css_text: str) -> str:
     return out.rstrip()
 
 
-def strip_incomplete_font_faces(css_text: str, bad_basenames: set[str]) -> tuple[str, int]:
-    """Remove @font-face blocks referencing embedded fonts missing Vietnamese glyphs."""
-    if not bad_basenames:
+def strip_incomplete_font_faces(
+    css_text: str,
+    bad_basenames: set[str],
+    css_path: str = "",
+    epub_namelist: set[str] | None = None,
+) -> tuple[str, int]:
+    """Remove @font-face blocks referencing incomplete Vietnamese fonts or missing/dangling font files."""
+    if not bad_basenames and epub_namelist is None:
         return css_text, 0
     bad_low = [b.lower() for b in bad_basenames if b]
+    css_dir = posixpath.dirname(css_path) if css_path else ""
     stripped = 0
 
     def _repl(match: re.Match) -> str:
         nonlocal stripped
         block = match.group(0)
         b_low = block.lower()
-        if any(bn in b_low for bn in bad_low):
+        if bad_low and any(bn in b_low for bn in bad_low):
             stripped += 1
             return ""
+        if epub_namelist is not None:
+            for url_m in re.finditer(r"url\(\s*['\"]?([^)'\"]+)['\"]?\s*\)", block, flags=re.IGNORECASE):
+                ref = url_m.group(1).strip().split("#", 1)[0].split("?", 1)[0]
+                if not ref or ref.startswith(("data:", "http://", "https://")):
+                    continue
+                resolved = posixpath.normpath(posixpath.join(css_dir, ref)) if css_dir else posixpath.normpath(ref)
+                if resolved not in epub_namelist:
+                    stripped += 1
+                    return ""
         return block
 
     out = re.sub(r"@font-face\s*\{[^}]*\}", _repl, css_text, flags=re.IGNORECASE | re.DOTALL)
@@ -1554,7 +1569,9 @@ def polish_epub(
                     summary["css_ast_stats"][sk] += ast_stats.get(sk, 0)
                 if ast_stats.get("colors_cleaned", 0) > 0:
                     summary["css_colors_cleaned"] += 1
-                cleaned_css, ff_stripped = strip_incomplete_font_faces(cleaned_css, bad_font_basenames)
+                cleaned_css, ff_stripped = strip_incomplete_font_faces(
+                    cleaned_css, bad_font_basenames, css_path=name, epub_namelist=set(namelist)
+                )
                 summary["incomplete_font_faces_stripped"] += ff_stripped
                 updated[name] = cleaned_css.encode("utf-8")
 
