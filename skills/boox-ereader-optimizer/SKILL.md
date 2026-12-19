@@ -30,6 +30,11 @@ Quy trình chuẩn hóa đa nền tảng (macOS & Linux/WSL) để tối ưu má
 7. **Bắt buộc chạy `rescan-library` sau mọi lần chép sách qua `adb push` (Root Cause Boox OS 4.x):**
    - `adb push` và broadcast `MEDIA_SCANNER_SCAN_FILE` chỉ cập nhật Android `MediaProvider`, **KHÔNG** kích hoạt `LibraryRebuildAction` của Boox `com.onyx` nên sách mới chép sẽ ẩn khỏi tab `Thư viện` chính (chỉ thấy trong chế độ Thư mục). Ngoài ra `Quét bìa sách` chỉ quét ảnh bìa cho sách đã có sẵn trong DB.
    - Luôn chép sách qua `./scripts/boox-optimize.sh push-book` (hoặc `sync-books` khi chép nhiều cuốn), script đã tích hợp sẵn lọc trùng MD5 và tự động chạy `rescan-library` (`Quét lại thư viện` + `Quét bìa sách`) để sách mới hiện ngay lên kệ `Thư viện`.
+8. **Ranh giới cử chỉ Boox OS vs KOReader & Gói preset vuốt chạm/tô sáng (`boox-ux.preset.json`):**
+   - Mọi thông số hay chỉnh (vùng vuốt `defaults.custom.lua`, độ trễ giữ bắt chữ đầu `ges_hold_interval_ms = 300`, ngưỡng giữ bật menu `highlight_long_hold_threshold_s = 4`, `activate_menu = "swipe"`, `show_bottom_menu = false`, `back_in_reader = "default"`, `back_to_exit = "always"`, gỡ phím tắt góc gây bấm nhầm `clear_reader_corner_taps`) nằm gọn tại [boox-ux.preset.json](./templates/boox-ux.preset.json) và [defaults.custom.lua](./templates/defaults.custom.lua).
+   - **Bản vá chống ẩn highlight, giữ dấu câu & chọn nguyên câu ([2-boox-fix-highlight-draw.lua](./templates/patches/2-boox-fix-highlight-draw.lua)):** (1) Bỏ `break` sớm trong `ReaderView:drawXPointerSavedHighlight` để highlight mới không bao giờ ẩn; (2) Chạm nhẹ nút 3 (`▒☓◁`) / 4 (`▒▒▷`) tự dừng giữ dấu câu (`boox_highlight_keep_punctuation = true`); (3) **Nhấn giữ nút 1 (`◁▒▒`) / 4 (`▒▒▷`)** tự mở rộng tới **đầu câu / cuối câu** hiện tại (giữ lần 2 lấn sang câu kề bên, `boox_highlight_hold_sentence = true`). `apply`/`apply-ux` tự cài, `undo-ux` tự hoàn tác.
+   - **Ranh giới nền tảng:** Mép sát đỉnh trên-trái (`~83px` / `~1cm` trên Boox Go 6) thuộc bảng Thông báo của Boox OS — ứng dụng đọc sách không tự ghi đè riêng được. Do đó **Menu KOReader** đặt ở **vuốt xuống vùng giữa trang** (`x: 0.2..0.8, y: 0.2..0.75`) để tránh hoàn toàn bảng thông báo; mép trên-phải giữ nguyên cho Menu máy Boox (Wi-Fi, đèn nền, E-Ink).
+   - **Sau khi Google Dịch tự cập nhật từ CH Play:** Chạy `apply-ux --warm-translate` để mở lại mức `ACTIVE` và biên dịch tăng tốc (`-m speed`).
 
 ## Các lệnh thực thi chuẩn
 
@@ -44,10 +49,16 @@ Sử dụng script đa nền tảng tại [boox-optimize.sh](./scripts/boox-opti
    ./scripts/boox-optimize.sh apply
    ```
    *Tùy chọn mở rộng:*
-   - `--reset-koreader-config`: Ghi đè lại cấu hình chuẩn [settings.reader.lua](./templates/settings.reader.lua) và [defaults.custom.lua](./templates/defaults.custom.lua) (font `Noto Serif` cỡ `23`, độ đậm mực `gamma 25`, giãn dòng `125%`, chạm giữa mở cỡ chữ tránh `BOOX EinkWise`, kéo bôi đen 2+ từ highlight 1 chạm, chạm giữ 1 từ hoặc chạm đoạn highlight mở menu chọn Từ điển/Dịch/Ghi chú tự né chữ).
+   - `--reset-koreader-config`: Ghi đè lại cấu hình chuẩn [settings.reader.lua](./templates/settings.reader.lua) và [defaults.custom.lua](./templates/defaults.custom.lua).
    - `--refresh-cache`: Tự tải bản KOReader ARM64, từ điển `redphx/tudien` và `Tukks/onyxbooxsync.koplugin` mới nhất từ GitHub.
    - `--disable-gms`: Đóng băng thêm Google Play Services & CH Play cho máy chỉ đọc thuần offline.
-3. **Chép sách chống trùng & tự động cập nhật Thư viện Boox (không bao giờ bị ẩn sách mới):**
+3. **Đổi nhanh / Hoàn tác / Kiểm chứng thao tác vuốt chạm & tô sáng:**
+   ```bash
+   ./scripts/boox-optimize.sh apply-ux --warm-translate   # Tự sao lưu & áp dụng preset (không mất setting cá nhân)
+   ./scripts/boox-optimize.sh verify-ux                   # Chạy 7 tình huống thật, tự dọn vết thử & check MD5 gốc
+   ./scripts/boox-optimize.sh undo-ux                     # Hoàn tác tức thì về bản trước lần apply-ux gần nhất
+   ```
+4. **Chép sách chống trùng & tự động cập nhật Thư viện Boox (không bao giờ bị ẩn sách mới):**
    ```bash
    ./scripts/boox-optimize.sh push-book "/duong/dan/sach.epub"
    # Hoặc chép hàng loạt nhiều cuốn rồi quét lại Thư viện 1 lần:

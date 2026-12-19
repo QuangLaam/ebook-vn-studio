@@ -66,8 +66,20 @@ Rồi chỉ cần cắm cáp và nhắn cho Agent: *"Tối ưu máy đọc sách
 
 ## 📖 Mẹo đọc, dịch & rút Highlight hằng ngày
 
-* **Chỉnh cỡ chữ không bị `BOOX EinkWise` che:** Chạm nhẹ 1 cái **ngay giữa trang sách** để mở bảng **`AA` Cỡ chữ**, hoặc **chụm/banh 2 ngón tay** trực tiếp trên trang chữ.
-* **Tô sáng (Highlight) nhanh 1 chạm:** Kéo bôi đen từ **2 từ trở lên rồi thả tay** → lưu Highlight ngay lập tức (không bật nhầm hộp dịch, không giật lag). Nếu muốn bật menu chọn ngay trước khi lưu, giữ yên ngón tay ở từ cuối ~1.5 giây.
+* **Vuốt chạm chuẩn Boox Go 6 (gọn 1 nơi tại `boox-ux.preset.json`):**
+  * Vuốt xuống **ở phần giữa trang** *(cách xa mép trên để không bao giờ kéo nhầm khung thông báo Boox)*: Mở **Menu KOReader** (Mục lục, Dấu trang, Cài đặt).
+  * Vuốt xuống **sát mép trên-phải**: Mở **Menu máy Boox** (Wi-Fi, Bluetooth, Đèn nền, Làm tươi E-Ink).
+  * Vuốt lên **dưới-phải**: Mở thanh **Cỡ chữ (`AA`)**.
+  * Chạm **trái / phải (kể cả góc)**: Luôn lật trang trước / sau (không bật nhầm menu).
+  * **Cử chỉ Quay lại (Back):** Thoát thẳng khỏi sách về lại **Thư viện Boox** trong 1 thao tác (tự lưu tiến độ & highlight).
+  * Đổi nhanh / kiểm chứng / hoàn tác cấu hình vuốt chạm & tô sáng:
+    ```bash
+    ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh apply-ux --warm-translate
+    ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh verify-ux
+    ./skills/boox-ereader-optimizer/scripts/boox-optimize.sh undo-ux
+    ```
+* **Tô sáng (Highlight) nhanh 1 chạm:** Chạm giữ **~0,3 giây** rồi kéo bôi đen từ **2 từ trở lên** và thả tay (trong vòng 4 giây) → lưu Highlight ngay lập tức (không bật nhầm hộp dịch, không giật lag). Nếu muốn bật menu chọn ngay, giữ yên ở từ cuối > 4 giây hoặc chạm nhẹ vào đoạn đã Highlight.
+* **Chỉnh cỡ chữ:** Vuốt lên ở **góc dưới-phải** (hoặc giữa trang), hoặc **chụm/banh 2 ngón tay** trực tiếp trên trang chữ.
 * **Dịch cả câu / đoạn văn & Ghi chú (Không giới hạn 500 từ):** Chạm nhẹ vào đoạn đã Highlight → hộp thoại tự bật **né lên/xuống khỏi đoạn chữ** (`gesture`) → bấm **Dịch** (hoặc **Ghi chú** / **Xóa**). Có Wi-Fi sẽ hiện hộp dịch nội bộ KOReader (kèm nút **Lưu bản dịch chính vào ghi chú**); tắt Wi-Fi thì plugin `offlinetranslate.koplugin` tự đóng sạch hộp thoại KOReader rồi mở thẻ nổi **Google Dịch Offline** không bị chồng đè.
 * **Tra 1 từ đơn (100% Offline, không nhảy nhầm khi đọc sách Tiếng Việt):** Chạm giữ 1 từ rồi thả → hiện menu gọn ngay cạnh từ để chọn **Từ điển** (Anh–Việt 235.561 từ offline) / **Dịch** / **Đánh dấu**.
 * **Chép sách mới sang Boox (chống trùng tự động & hiện ngay trong Thư viện):**

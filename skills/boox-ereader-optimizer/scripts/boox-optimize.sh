@@ -9,6 +9,8 @@ REPO_ROOT="$(cd "${SKILL_DIR}/../.." && pwd)"
 
 TEMPLATE_LUA="${SKILL_DIR}/templates/settings.reader.lua"
 TEMPLATE_DEFAULTS_LUA="${SKILL_DIR}/templates/defaults.custom.lua"
+TEMPLATE_UX_PRESET="${SKILL_DIR}/templates/boox-ux.preset.json"
+TEMPLATE_HL_PATCH="${SKILL_DIR}/templates/patches/2-boox-fix-highlight-draw.lua"
 TEMPLATE_OFFLINE_PLUGIN="${SKILL_DIR}/templates/offlinetranslate.koplugin"
 
 CACHE_DIR="${REPO_ROOT}/workspace/boox-cache"
@@ -57,6 +59,9 @@ Usage: ${SCRIPT_NAME} <command> [options]
 Commands:
   audit          Chụp X-quang RAM/ZRAM/CPU chỉ đọc & sao lưu cấu hình gốc vào workspace/boox-backups/
   apply          Tối ưu RAM, dừng NeoReader, cài KOReader + Từ điển Anh-Việt 235k + Dịch Offline + Đồng bộ Thư viện
+  apply-ux       Sao lưu & áp dụng nhanh cấu hình vuốt chạm + độ nhạy tô sáng + nút Quay lại từ boox-ux.preset.json
+  undo-ux        Khôi phục tức thì cấu hình vuốt chạm & tô sáng trước lần apply-ux gần nhất (không đụng sách/.sdr)
+  verify-ux      Chạy bộ kiểm tra 7 tình huống thật trên Boox (tự dọn vết thử & kiểm chứng MD5 metadata gốc)
   highlights     Trích xuất toàn bộ Highlight & Ghi chú từ các sách trên KOReader ra file Markdown (.md)
   push-book      Chép file sách (.epub/.pdf) lên Boox (chống trùng MD5, dọn cr3cache cũ, tự quét lại Thư viện Boox)
   sync-books     Chép hàng loạt nhiều file sách lên Boox (lọc trùng MD5) và tự động quét lại Thư viện Boox 1 lần
@@ -67,6 +72,12 @@ Options for 'apply':
   --disable-gms            Đóng băng thêm Google Play Services & CH Play (chỉ dùng khi thuần đọc sách offline)
   --reset-koreader-config  Ghi đè lại file settings.reader.lua & defaults.custom.lua chuẩn Tiếng Việt / Noto Serif
   --refresh-cache          Tải bản KOReader, Từ điển Anh-Việt & Onyx Progress Sync mới nhất từ GitHub
+
+Options for 'apply-ux':
+  --preset <path>          Dùng file JSON preset khác (mặc định: templates/boox-ux.preset.json)
+  --zones <path>           Dùng file vùng chạm Lua khác (mặc định: templates/defaults.custom.lua)
+  --warm-translate         Mở khóa ACTIVE + biên dịch tăng tốc (-m speed) lại Google Dịch (sau khi app tự cập nhật)
+  --no-relaunch            Không tự mở lại KOReader sau khi áp dụng
 EOF
 }
 
@@ -217,7 +228,7 @@ run_apply() {
     adb shell "am force-stop org.koreader.launcher"
   fi
 
-  adb shell "mkdir -p /sdcard/koreader/data/dict/tudien-en-vi /sdcard/dicts/TuDien-Anh-Viet /sdcard/koreader/plugins/offlinetranslate.koplugin /sdcard/koreader/plugins/onyxbooxsync.koplugin"
+  adb shell "mkdir -p /sdcard/koreader/data/dict/tudien-en-vi /sdcard/dicts/TuDien-Anh-Viet /sdcard/koreader/plugins/offlinetranslate.koplugin /sdcard/koreader/plugins/onyxbooxsync.koplugin /sdcard/koreader/patches"
   local f
   for f in "${CACHE_DIR}/dict_extracted/"*; do
     adb push "$f" /sdcard/koreader/data/dict/tudien-en-vi/ >/dev/null
@@ -227,6 +238,7 @@ run_apply() {
   adb push "${TEMPLATE_OFFLINE_PLUGIN}/main.lua" /sdcard/koreader/plugins/offlinetranslate.koplugin/ >/dev/null
   adb push "${CACHE_ONYXSYNC_PLUGIN}/_meta.lua" /sdcard/koreader/plugins/onyxbooxsync.koplugin/ >/dev/null
   adb push "${CACHE_ONYXSYNC_PLUGIN}/main.lua" /sdcard/koreader/plugins/onyxbooxsync.koplugin/ >/dev/null
+  [[ -f "${TEMPLATE_HL_PATCH}" ]] && adb push "${TEMPLATE_HL_PATCH}" /sdcard/koreader/patches/ >/dev/null
 
   if [[ "$reset_ko" == "1" ]] || ! adb shell "[ -f /sdcard/koreader/settings.reader.lua ]" 2>/dev/null; then
     echo "  -> Đang áp dụng cấu hình chuẩn Tiếng Việt / Noto Serif / Chạm giữa mở cỡ chữ / Dịch 1 chạm cho KOReader..."
@@ -538,11 +550,567 @@ run_sync_books() {
   run_rescan_library
 }
 
+_boox_backup_ux() {
+  local serial ts bdir
+  serial="$(adb get-serialno | tr -d '\r')"
+  ts="$(date +%Y%m%d-%H%M%S)"
+  bdir="${BACKUP_ROOT}/${serial}-ux-${ts}"
+  mkdir -p "$bdir"
+  adb pull /sdcard/koreader/settings.reader.lua "${bdir}/settings.reader.lua" >/dev/null 2>&1 || true
+  adb pull /sdcard/koreader/defaults.custom.lua "${bdir}/defaults.custom.lua" >/dev/null 2>&1 || true
+  adb pull /sdcard/koreader/settings/gestures.lua "${bdir}/gestures.lua" >/dev/null 2>&1 || true
+  if adb shell "[ -f /sdcard/koreader/patches/2-boox-fix-highlight-draw.lua ]" 2>/dev/null; then
+    adb pull /sdcard/koreader/patches/2-boox-fix-highlight-draw.lua "${bdir}/2-boox-fix-highlight-draw.lua" >/dev/null 2>&1 || true
+  fi
+  printf '%s\n' "$bdir" > "${BACKUP_ROOT}/.latest-ux-${serial}"
+  printf '%s' "$bdir"
+}
+
+_boox_read_lastfile() {
+  local lua_path="$1"
+  python3 - "$lua_path" <<'PY'
+import re, sys
+txt = open(sys.argv[1], "r", encoding="utf-8", errors="replace").read()
+m = re.search(r'\["lastfile"\]\s*=\s*"((?:[^"\\]|\\.)*)"', txt)
+if m:
+    val = m.group(1)
+    val = re.sub(r'\\(["\\ntr])', lambda g: {"n": "\n", "t": "\t", "r": "\r"}.get(g.group(1), g.group(1)), val)
+    print(val)
+PY
+}
+
+_boox_file_uri() {
+  python3 - "$1" <<'PY'
+import sys, urllib.parse
+print("file://" + urllib.parse.quote(sys.argv[1], safe="/"))
+PY
+}
+
+run_apply_ux() {
+  ensure_adb
+  local preset_path="${TEMPLATE_UX_PRESET}"
+  local zones_path="${TEMPLATE_DEFAULTS_LUA}"
+  local warm_translate=0
+  local relaunch=1
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --preset)         preset_path="${2:-}"; shift 2 ;;
+      --zones)          zones_path="${2:-}"; shift 2 ;;
+      --warm-translate) warm_translate=1; shift ;;
+      --no-relaunch)    relaunch=0; shift ;;
+      *) echo "Tùy chọn không hợp lệ cho apply-ux: $1"; usage; exit 1 ;;
+    esac
+  done
+
+  if [[ ! -f "$preset_path" || ! -f "$zones_path" ]]; then
+    echo "LỖI: Không tìm thấy file preset (${preset_path}) hoặc vùng chạm (${zones_path})."
+    exit 1
+  fi
+
+  local bdir
+  bdir="$(_boox_backup_ux)"
+  echo "=== [1/4] Đã sao lưu cấu hình UX cũ vào ${bdir} ==="
+
+  echo "=== [2/4] Dừng UI KOReader & NeoReader (không khóa kreader/ksync) ==="
+  adb shell "am force-stop org.koreader.launcher; am force-stop com.onyx.kreader" >/dev/null 2>&1 || true
+  sleep 0.5
+
+  if [[ ! -s "${bdir}/settings.reader.lua" ]]; then
+    echo "LỖI: Không đọc được /sdcard/koreader/settings.reader.lua trên Boox."
+    exit 1
+  fi
+
+  local merged_lua
+  merged_lua="$(mktemp /tmp/boox_settings_merged_XXXXXX.lua)"
+  python3 - "$preset_path" "${bdir}/settings.reader.lua" "$merged_lua" <<'PY'
+import json, re, sys
+
+preset_file, src_file, dst_file = sys.argv[1], sys.argv[2], sys.argv[3]
+preset = json.load(open(preset_file, "r", encoding="utf-8"))
+settings = preset.get("koreader_settings") or {}
+if not isinstance(settings, dict) or not settings:
+    raise SystemExit("Preset thiếu mục koreader_settings hợp lệ")
+
+def to_lua_scalar(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, str):
+        esc = v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        return f'"{esc}"'
+    raise SystemExit(f"Giá trị không hỗ trợ trong preset: {v!r}")
+
+lines = open(src_file, "r", encoding="utf-8").read().splitlines()
+key_names = set(settings.keys())
+out = []
+for line in lines:
+    m = re.match(r'^    \["([^"]+)"\]\s*=', line)
+    if m and m.group(1) in key_names:
+        continue
+    out.append(line)
+
+insert_idx = None
+for idx, line in enumerate(out):
+    if line.strip() == "return {":
+        insert_idx = idx + 1
+        break
+if insert_idx is None:
+    raise SystemExit("Không tìm thấy 'return {' trong settings.reader.lua")
+
+new_lines = [f'    ["{k}"] = {to_lua_scalar(settings[k])},' for k in sorted(settings.keys())]
+out[insert_idx:insert_idx] = new_lines
+result = "\n".join(out) + "\n"
+if result.count("{") != result.count("}"):
+    raise SystemExit("Lỗi cân bằng dấu ngoặc {} sau khi trộn cấu hình!")
+open(dst_file, "w", encoding="utf-8").write(result)
+print("  -> Đã trộn các khóa UX:", ", ".join(sorted(settings.keys())))
+PY
+
+  echo "=== [3/4] Đẩy preset vuốt chạm & tô sáng lên Boox ==="
+  adb push "$merged_lua" /sdcard/koreader/settings.reader.lua >/dev/null
+  adb push "$zones_path" /sdcard/koreader/defaults.custom.lua >/dev/null
+  rm -f "$merged_lua"
+
+  if [[ -f "${TEMPLATE_HL_PATCH}" ]]; then
+    adb shell "mkdir -p /sdcard/koreader/patches" >/dev/null
+    adb push "${TEMPLATE_HL_PATCH}" /sdcard/koreader/patches/ >/dev/null
+    echo "  -> Đã cài bản vá chống mất highlight (2-boox-fix-highlight-draw.lua)"
+  fi
+
+  if [[ -s "${bdir}/gestures.lua" ]]; then
+    local merged_ges
+    merged_ges="$(mktemp /tmp/boox_gestures_merged_XXXXXX.lua)"
+    python3 - "$preset_path" "${bdir}/gestures.lua" "$merged_ges" <<'PY'
+import json, re, sys
+
+preset_file, src_file, dst_file = sys.argv[1], sys.argv[2], sys.argv[3]
+preset = json.load(open(preset_file, "r", encoding="utf-8"))
+drop_keys = set(preset.get("clear_reader_corner_taps") or [])
+lines = open(src_file, "r", encoding="utf-8").read().splitlines()
+if not drop_keys:
+    open(dst_file, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+    sys.exit(0)
+
+out = []
+in_reader = False
+skip_block = False
+brace_depth = 0
+removed = []
+for line in lines:
+    if not in_reader and re.match(r'^    \["gesture_reader"\]\s*=\s*\{', line):
+        in_reader = True
+        brace_depth = 1
+        out.append(line)
+        continue
+    if in_reader:
+        if skip_block:
+            brace_depth += line.count("{") - line.count("}")
+            if line.strip() == "},":
+                skip_block = False
+            continue
+        m = re.match(r'^        \["([^"]+)"\]\s*=\s*\{', line)
+        if m and m.group(1) in drop_keys:
+            removed.append(m.group(1))
+            if line.count("{") > line.count("}"):
+                skip_block = True
+                brace_depth += line.count("{") - line.count("}")
+            continue
+        brace_depth += line.count("{") - line.count("}")
+        if brace_depth <= 0:
+            in_reader = False
+    out.append(line)
+
+res = "\n".join(out) + "\n"
+if res.count("{") != res.count("}"):
+    raise SystemExit("Lỗi cân bằng dấu ngoặc {} trong gestures.lua!")
+open(dst_file, "w", encoding="utf-8").write(res)
+if removed:
+    print("  -> Đã gỡ phím tắt góc gây bấm nhầm:", ", ".join(removed))
+PY
+    adb push "$merged_ges" /sdcard/koreader/settings/gestures.lua >/dev/null
+    rm -f "$merged_ges"
+  fi
+
+  if [[ "$warm_translate" == "1" ]]; then
+    echo "  -> Đang mở khóa ACTIVE & biên dịch tăng tốc (-m speed) Google Dịch..."
+    adb shell "pm enable com.google.android.apps.translate >/dev/null 2>&1 || true; appops set com.google.android.apps.translate RUN_IN_BACKGROUND allow; appops set com.google.android.apps.translate RUN_ANY_IN_BACKGROUND allow; am set-standby-bucket com.google.android.apps.translate active; cmd package compile -m speed -f com.google.android.apps.translate" >/dev/null
+  fi
+
+  if [[ "$relaunch" == "1" ]]; then
+    local lastfile=""
+    lastfile="$(_boox_read_lastfile "${bdir}/settings.reader.lua" || true)"
+    echo "=== [4/4] Mở lại KOReader ==="
+    if [[ -n "$lastfile" ]]; then
+      local file_uri
+      file_uri="$(_boox_file_uri "$lastfile")"
+      adb shell "am start --user 0 -n org.koreader.launcher/org.koreader.launcher.MainActivity -a android.intent.action.VIEW -t application/epub+zip -d '${file_uri}'" >/dev/null
+    else
+      adb shell "am start --user 0 -n org.koreader.launcher/org.koreader.launcher.MainActivity" >/dev/null
+    fi
+  else
+    echo "=== [4/4] Hoàn tất (--no-relaunch) ==="
+  fi
+  echo "OK: Đã áp dụng preset từ ${preset_path}. (Hoàn tác: ./${SCRIPT_NAME} undo-ux)"
+}
+
+run_undo_ux() {
+  ensure_adb
+  local serial bdir
+  serial="$(adb get-serialno | tr -d '\r')"
+  bdir="${1:-}"
+  if [[ -z "$bdir" ]]; then
+    local latest_ptr="${BACKUP_ROOT}/.latest-ux-${serial}"
+    if [[ ! -f "$latest_ptr" ]]; then
+      echo "LỖI: Chưa tìm thấy bản sao lưu UX nào cho máy ${serial}."
+      exit 1
+    fi
+    bdir="$(cat "$latest_ptr")"
+  fi
+  if [[ ! -d "$bdir" ]]; then
+    echo "LỖI: Thư mục sao lưu không tồn tại: ${bdir}"
+    exit 1
+  fi
+
+  echo "=== Đang hoàn tác cấu hình UX từ ${bdir} (không đụng sách hay highlight .sdr) ==="
+  adb shell "am force-stop org.koreader.launcher" >/dev/null 2>&1 || true
+  [[ -f "${bdir}/settings.reader.lua" ]] && adb push "${bdir}/settings.reader.lua" /sdcard/koreader/settings.reader.lua >/dev/null
+  [[ -f "${bdir}/defaults.custom.lua" ]] && adb push "${bdir}/defaults.custom.lua" /sdcard/koreader/defaults.custom.lua >/dev/null
+  [[ -f "${bdir}/gestures.lua" ]] && adb push "${bdir}/gestures.lua" /sdcard/koreader/settings/gestures.lua >/dev/null
+  if [[ -f "${bdir}/2-boox-fix-highlight-draw.lua" ]]; then
+    adb shell "mkdir -p /sdcard/koreader/patches" >/dev/null
+    adb push "${bdir}/2-boox-fix-highlight-draw.lua" /sdcard/koreader/patches/2-boox-fix-highlight-draw.lua >/dev/null
+  else
+    adb shell "rm -f /sdcard/koreader/patches/2-boox-fix-highlight-draw.lua" >/dev/null 2>&1 || true
+  fi
+  echo "OK: Đã khôi phục cấu hình vuốt chạm & tô sáng cũ!"
+}
+
+run_verify_ux() {
+  ensure_adb
+  local preset_path="${TEMPLATE_UX_PRESET}"
+  local test_book=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --preset) preset_path="${2:-}"; shift 2 ;;
+      --book)   test_book="${2:-}"; shift 2 ;;
+      *) echo "Tùy chọn không hợp lệ cho verify-ux: $1"; usage; exit 1 ;;
+    esac
+  done
+
+  local ts out_dir
+  ts="$(date +%Y%m%d-%H%M%S)"
+  out_dir="${BACKUP_ROOT}/ux-verify-${ts}"
+  mkdir -p "$out_dir"
+
+  adb pull /sdcard/koreader/settings.reader.lua "${out_dir}/live_settings.lua" >/dev/null
+  if [[ -z "$test_book" ]]; then
+    test_book="$(_boox_read_lastfile "${out_dir}/live_settings.lua" || true)"
+  fi
+  if [[ -z "$test_book" ]]; then
+    echo "LỖI: Không xác định được sách đang mở (lastfile trống). Truyền --book \"/storage/.../sach.epub\"."
+    exit 1
+  fi
+
+  local sdr_meta=""
+  sdr_meta="${test_book%.*}.sdr/metadata.${test_book##*.}.lua"
+  local meta_md5_before=""
+  meta_md5_before="$(adb shell "md5sum \"${sdr_meta}\" 2>/dev/null || true" | awk '{print $1}' | tr -d '\r')"
+
+  local dims w h
+  dims="$(adb shell "wm size" | tr -d '\r' | awk -F': ' '/Physical size/ {print $2; exit}')"
+  w="${dims%x*}"
+  h="${dims#*x}"
+
+  local file_uri
+  file_uri="$(_boox_file_uri "$test_book")"
+  echo "=== Đang chạy kiểm chứng 7 tình huống trên màn hình ${w}x${h} (kết quả lưu tại ${out_dir}) ==="
+
+  _grab_png() {
+    local name="$1"
+    adb shell "screencap -p /data/local/tmp/_ux_v.png" >/dev/null 2>&1
+    adb pull /data/local/tmp/_ux_v.png "${out_dir}/${name}.png" >/dev/null 2>&1
+    adb shell "rm -f /data/local/tmp/_ux_v.png" >/dev/null 2>&1
+  }
+
+  # Reset sạch về trang hiện tại của sách (chưa có vết thử)
+  adb shell "am force-stop org.koreader.launcher; cmd statusbar collapse >/dev/null 2>&1 || true"
+  sleep 0.5
+  adb shell "am start --user 0 -n org.koreader.launcher/org.koreader.launcher.MainActivity -a android.intent.action.VIEW -t application/epub+zip -d '${file_uri}'" >/dev/null
+  sleep 3.5
+  _grab_png "00_clean"
+
+  # 1. Vuốt xuống ở vùng giữa trang (tránh hoàn toàn mép thông báo Boox) -> mở Menu KOReader
+  adb shell "input swipe $((w * 50 / 100)) $((h * 30 / 100)) $((w * 50 / 100)) $((h * 58 / 100)) 250"
+  sleep 1.1
+  _grab_png "01_center_menu"
+  adb shell "input tap $((w * 50 / 100)) $((h * 90 / 100))"
+  sleep 0.7
+
+  # 2. Vuốt xuống sát mép trên-phải -> mở Menu máy Boox (Wi-Fi...)
+  adb shell "input swipe $((w * 80 / 100)) 10 $((w * 80 / 100)) $((h * 32 / 100)) 250"
+  sleep 1.1
+  local sysui_after_tr=""
+  sysui_after_tr="$(adb shell "dumpsys activity service com.android.systemui" 2>/dev/null | grep -m1 "expandedHeight=" | tr -d '\r' || true)"
+  _grab_png "02_top_right_boox"
+  adb shell "cmd statusbar collapse >/dev/null 2>&1 || true"
+  sleep 0.8
+
+  # 3. Vuốt lên dưới-phải -> mở bảng Cỡ chữ AA
+  adb shell "input swipe $((w * 78 / 100)) $((h * 88 / 100)) $((w * 78 / 100)) $((h * 62 / 100)) 250"
+  sleep 1.1
+  _grab_png "03_bottom_right_font"
+  adb shell "input tap $((w * 50 / 100)) $((h * 20 / 100))"
+  sleep 0.7
+
+  # 4. Chạm góc dưới-trái / dưới-phải -> luôn lật trang, không bật nhầm menu
+  adb shell "input tap $((w * 10 / 100)) $((h * 90 / 100))"
+  sleep 0.7
+  _grab_png "04a_corner_prev"
+  adb shell "input tap $((w * 90 / 100)) $((h * 90 / 100))"
+  sleep 0.8
+  _grab_png "04b_corner_back"
+
+  # Tự tìm 2 dòng chữ chưa tô sáng trên ĐÚNG trang hiện tại (04b_corner_back.png)
+  local line_ys y_short y_slow
+  line_ys="$(python3 - "${out_dir}/04b_corner_back.png" <<'PY'
+import struct, sys, zlib
+
+def read_png_gray(path):
+    raw = open(path, "rb").read()
+    pos = 8
+    idat = bytearray()
+    w = h = color_type = 0
+    while pos < len(raw):
+        ln = struct.unpack(">I", raw[pos:pos+4])[0]
+        typ = raw[pos+4:pos+8]
+        chunk = raw[pos+8:pos+8+ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h, bd, color_type = struct.unpack(">IIBB", chunk[:10])
+        elif typ == b"IDAT":
+            idat.extend(chunk)
+        elif typ == b"IEND":
+            break
+    bpp = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type, 4)
+    data = zlib.decompress(bytes(idat))
+    stride = w * bpp
+    rows = []
+    prev = bytearray(stride)
+    idx = 0
+    for _ in range(h):
+        flt = data[idx]
+        idx += 1
+        row = bytearray(data[idx:idx+stride])
+        idx += stride
+        if flt == 1:
+            for i in range(bpp, stride):
+                row[i] = (row[i] + row[i-bpp]) & 0xff
+        elif flt == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xff
+        elif flt == 3:
+            for i in range(stride):
+                a = row[i-bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xff
+        elif flt == 4:
+            for i in range(stride):
+                a = row[i-bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i-bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xff
+        prev = row
+        # Sample grayscale across middle reading region
+        step = 4
+        xs = list(range(int(w * 0.14), int(w * 0.72), step))
+        vals = [row[x*bpp] for x in xs]
+        rows.append(vals)
+    return w, h, rows
+
+w, h, rows = read_png_gray(sys.argv[1])
+bands = []
+cur_band = []
+for y in range(int(h * 0.12), int(h * 0.78)):
+    vals = rows[y]
+    dark = sum(1 for v in vals if v < 100)
+    gray_bg = sum(1 for v in vals if 150 <= v <= 235)
+    if dark >= max(6, len(vals) // 18) and gray_bg <= len(vals) // 6:
+        if not cur_band or y - cur_band[-1][0] <= 4:
+            cur_band.append((y, dark))
+        else:
+            bands.append(cur_band)
+            cur_band = [(y, dark)]
+if cur_band:
+    bands.append(cur_band)
+candidates = [max(b, key=lambda t: t[1])[0] for b in bands if len(b) >= 12]
+if len(candidates) >= 2:
+    print(f"{candidates[0]} {candidates[1]}")
+elif len(candidates) == 1:
+    print(f"{candidates[0]} {candidates[0]}")
+else:
+    print(f"{int(h*0.38)} {int(h*0.44)}")
+PY
+)"
+  y_short="${line_ys% *}"
+  y_slow="${line_ys#* }"
+
+  # 5. Tô sáng ngắn: giữ 0,45s -> kéo qua 2-3 từ -> nhả tay
+  adb shell "input motionevent DOWN $((w * 18 / 100)) ${y_short}; sleep 0.45; input motionevent MOVE $((w * 42 / 100)) ${y_short}; sleep 0.25; input motionevent UP $((w * 42 / 100)) ${y_short}"
+  sleep 0.8
+  _grab_png "05_short_highlight"
+
+  # 6. Tô sáng chậm (~2s): giữ 0,45s -> kéo dài -> dừng nhẹ -> nhả tay
+  adb shell "input motionevent DOWN $((w * 16 / 100)) ${y_slow}; sleep 0.45; input motionevent MOVE $((w * 35 / 100)) ${y_slow}; sleep 0.6; input motionevent MOVE $((w * 56 / 100)) ${y_slow}; sleep 0.6; input motionevent UP $((w * 56 / 100)) ${y_slow}"
+  sleep 0.8
+  _grab_png "06_slow_highlight"
+
+  # Dọn sạch vết tô thử (chỉ ở RAM) trước khi kiểm tra MD5 metadata gốc trên ổ cứng
+  adb shell "am force-stop org.koreader.launcher"
+  sleep 0.5
+  local meta_md5_after=""
+  meta_md5_after="$(adb shell "md5sum \"${sdr_meta}\" 2>/dev/null || true" | awk '{print $1}' | tr -d '\r')"
+
+  # 7. Kiểm tra nút Quay lại thoát thẳng khỏi sách về Thư viện Boox
+  adb shell "am start --user 0 -n org.koreader.launcher/org.koreader.launcher.MainActivity -a android.intent.action.VIEW -t application/epub+zip -d '${file_uri}'" >/dev/null
+  sleep 3.0
+  adb shell "input keyevent KEYCODE_BACK"
+  sleep 1.2
+  local top_after_back=""
+  top_after_back="$(adb shell "dumpsys activity activities 2>/dev/null | grep -m1 'mResumedActivity'" | tr -d '\r' || true)"
+
+  python3 - "$preset_path" "$out_dir" "$meta_md5_before" "$meta_md5_after" "$sysui_after_tr" "$top_after_back" <<'PY'
+import json, os, re, struct, sys, zlib
+
+preset_path, out_dir, md5_b, md5_a, sysui_tr, top_back = sys.argv[1:7]
+preset = json.load(open(preset_path, "r", encoding="utf-8"))
+expected = preset["koreader_settings"]
+live_lua = open(os.path.join(out_dir, "live_settings.lua"), "r", encoding="utf-8", errors="replace").read()
+
+def get_lua_val(k):
+    m = re.search(rf'    \["{re.escape(k)}"\]\s*=\s*([^,\n]+)', live_lua)
+    return m.group(1).strip().strip('"') if m else None
+
+def png_gray(path):
+    raw = open(path, "rb").read()
+    pos = 8
+    idat = bytearray()
+    w = h = color_type = 0
+    while pos < len(raw):
+        ln = struct.unpack(">I", raw[pos:pos+4])[0]
+        typ = raw[pos+4:pos+8]
+        chunk = raw[pos+8:pos+8+ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h, bd, color_type = struct.unpack(">IIBB", chunk[:10])
+        elif typ == b"IDAT":
+            idat.extend(chunk)
+        elif typ == b"IEND":
+            break
+    bpp = {0: 1, 2: 3, 4: 2, 6: 4}.get(color_type, 4)
+    data = zlib.decompress(bytes(idat))
+    stride = w * bpp
+    prev = bytearray(stride)
+    rows = []
+    idx = 0
+    for _ in range(h):
+        flt = data[idx]; idx += 1
+        row = bytearray(data[idx:idx+stride]); idx += stride
+        if flt == 1:
+            for i in range(bpp, stride): row[i] = (row[i] + row[i-bpp]) & 0xff
+        elif flt == 2:
+            for i in range(stride): row[i] = (row[i] + prev[i]) & 0xff
+        elif flt == 3:
+            for i in range(stride):
+                a = row[i-bpp] if i >= bpp else 0
+                row[i] = (row[i] + ((a + prev[i]) >> 1)) & 0xff
+        elif flt == 4:
+            for i in range(stride):
+                a = row[i-bpp] if i >= bpp else 0
+                b = prev[i]; c = prev[i-bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p-a), abs(p-b), abs(p-c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                row[i] = (row[i] + pr) & 0xff
+        prev = row
+        rows.append(row[::bpp])
+    return w, h, rows
+
+def diff_pct(p1, p2, y0_frac=0.0, y1_frac=1.0):
+    w, h, r1 = png_gray(p1)
+    _, _, r2 = png_gray(p2)
+    y0, y1 = int(h * y0_frac), int(h * y1_frac)
+    changed = total = 0
+    for y in range(y0, y1, 4):
+        a, b = r1[y], r2[y]
+        for x in range(0, w, 4):
+            total += 1
+            if abs(a[x] - b[x]) > 8:
+                changed += 1
+    return round(100.0 * changed / max(1, total), 2)
+
+def p(name): return os.path.join(out_dir, f"{name}.png")
+
+mismatches = {}
+for k, v in expected.items():
+    exp_s = ("true" if v else "false") if isinstance(v, bool) else str(v)
+    got_s = get_lua_val(k)
+    if got_s != exp_s:
+        mismatches[k] = {"expected": exp_s, "actual": got_s}
+
+cm_top = diff_pct(p("00_clean"), p("01_center_menu"), 0.0, 0.45)
+cm_bot = diff_pct(p("00_clean"), p("01_center_menu"), 0.80, 0.96)
+tr_diff = diff_pct(p("00_clean"), p("02_top_right_boox"), 0.0, 0.80)
+br_bot = diff_pct(p("00_clean"), p("03_bottom_right_font"), 0.72, 0.98)
+br_top = diff_pct(p("00_clean"), p("03_bottom_right_font"), 0.0, 0.40)
+c_prev = diff_pct(p("00_clean"), p("04a_corner_prev"), 0.05, 0.90)
+c_back = diff_pct(p("00_clean"), p("04b_corner_back"), 0.05, 0.90)
+hl_s = diff_pct(p("04b_corner_back"), p("05_short_highlight"), 0.10, 0.82)
+hl_slow_delta = diff_pct(p("05_short_highlight"), p("06_slow_highlight"), 0.10, 0.82)
+
+# Check if giant popup appeared in test 5/6 (popup changes >18% of page area)
+tr_expanded = False
+m_exp = re.search(r"expandedHeight=([0-9]+)", sysui_tr or "")
+if m_exp and int(m_exp.group(1)) > 0:
+    tr_expanded = True
+
+results = [
+    ("preset_keys", len(mismatches) == 0, f"mismatches={mismatches}"),
+    ("center_menu_only", cm_top > 5.0 and cm_bot < 2.0, f"top_diff={cm_top}% bot_diff={cm_bot}%"),
+    ("top_right_boox_cc", tr_diff > 5.0 and tr_expanded, f"diff={tr_diff}% {sysui_tr}"),
+    ("bottom_right_font_only", br_bot > 5.0 and br_top < 2.0, f"bot_diff={br_bot}% top_diff={br_top}%"),
+    ("corner_taps_turn_page", c_prev > 3.0 and c_back < 1.0, f"prev_diff={c_prev}% return_diff={c_back}%"),
+    ("short_highlight_saved", 0.3 < hl_s < 18.0, f"diff={hl_s}%"),
+    ("slow_highlight_saved", 0.3 < hl_slow_delta < 18.0, f"delta={hl_slow_delta}%"),
+    ("back_exits_to_boox", "com.onyx/" in top_back, top_back),
+    ("metadata_untouched", md5_b == md5_a, f"before={md5_b} after={md5_a}"),
+]
+
+summary = {"results": [{"check": n, "pass": ok, "detail": d} for n, ok, d in results]}
+open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8").write(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
+
+all_ok = True
+for n, ok, d in results:
+    mark = "PASS" if ok else "FAIL"
+    print(f"  [{mark}] {n:<24} {d}")
+    if not ok:
+        all_ok = False
+print(f"Artifacts: {out_dir}")
+sys.exit(0 if all_ok else 1)
+PY
+}
+
 cmd="${1:-}"
 shift || true
 case "$cmd" in
   audit)          run_audit ;;
   apply)          run_apply "$@" ;;
+  apply-ux)       run_apply_ux "$@" ;;
+  undo-ux)        run_undo_ux "$@" ;;
+  verify-ux)      run_verify_ux "$@" ;;
   highlights)     run_highlights "$@" ;;
   push-book)      run_push_book "$@" ;;
   sync-books)     run_sync_books "$@" ;;
