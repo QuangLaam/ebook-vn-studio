@@ -364,6 +364,41 @@ def run_tests() -> dict:
         "cover": st_cov,
     }
 
+    # 10. Pre-Pandoc image optimization inside _resolve_safe_local_image + expanded Book-1 Vi apostrophe rules
+    import base64
+    from kit.pdf_docling_epub import _resolve_safe_local_image
+
+    with tempfile.TemporaryDirectory(prefix="test_pre_pandoc_") as tmp_p:
+        art_dir = os.path.join(tmp_p, "artifacts")
+        os.makedirs(art_dir, exist_ok=True)
+        big_png = os.path.join(art_dir, "fig1.png")
+        with open(big_png, "wb") as f_out:
+            f_out.write(dbuf.getvalue())
+        res_img = _resolve_safe_local_image("artifacts/fig1.png", tmp_p, tmp_p)
+        assert res_img is not None
+        _rel, data_uri = res_img
+        raw_b64 = base64.b64decode(data_uri.split(",", 1)[1])
+        with Image.open(io.BytesIO(raw_b64)) as im_pre:
+            pre_w, pre_h = im_pre.size
+            pre_fill = im_pre.convert("L").getpixel((1700 * pre_w // 2400, 1200 * pre_h // 2400))
+
+    body10 = etree.Element(f"{{{ns}}}body")
+    p10 = etree.SubElement(body10, f"{{{ns}}}p")
+    p10.text = "Theo h' p đồng g'i ra m' t nhóm chuẩn m' c trong lĩnh v' c có áp l' c dư lu' n ở ch' ng nào."
+    fixes10 = clean_ocr_quote_gibberish(body10)
+    txt10 = "".join(p10.itertext())
+    results["test_10_pre_pandoc_img_and_extended_apos"] = {
+        "ok": (
+            max(pre_w, pre_h) == 1600
+            and pre_fill >= 235
+            and fixes10 == 8
+            and "Theo hợp đồng gợi ra một nhóm chuẩn mực trong lĩnh vực có áp lực dư luận ở chừng nào." == txt10
+        ),
+        "pre_pandoc_size": [pre_w, pre_h],
+        "pre_pandoc_fill_luma": pre_fill,
+        "fixes10": fixes10,
+    }
+
     passed = all(v.get("ok") for v in results.values())
     return {"passed": passed, "tests": results}
 

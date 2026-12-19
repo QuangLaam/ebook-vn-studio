@@ -406,11 +406,18 @@ def _delegate_json_call(args_list: list[str], venv_python: str, timeout: int = 1
     )
     out_txt = proc.stdout.decode("utf-8", errors="ignore").strip()
     json_start = out_txt.find("{")
+    parsed_obj = None
     if json_start != -1:
         try:
-            return json.loads(out_txt[json_start:])
+            parsed_obj = json.loads(out_txt[json_start:])
         except json.JSONDecodeError:
-            pass
+            parsed_obj = None
+    if parsed_obj is not None:
+        if proc.returncode == 0 and parsed_obj.get("passed", True) is not False:
+            return parsed_obj
+        errs = parsed_obj.get("errors") or []
+        err_msg = "; ".join(str(e) for e in errs) if errs else f"passed={parsed_obj.get('passed')}"
+        raise RuntimeError(f"Delegated docling-venv subprocess failed (rc={proc.returncode}): {err_msg}")
     err_tail = proc.stderr.decode("utf-8", errors="ignore").strip()[-300:]
     raise RuntimeError(
         f"Delegated docling-venv subprocess failed (rc={proc.returncode}): {err_tail or 'no JSON output'}"
@@ -1057,6 +1064,18 @@ def _resolve_safe_local_image(src: str, html_dir: str, work_dir: str) -> tuple[s
         if not mime:
             continue
         rel = os.path.relpath(real_cand, real_work).replace(os.sep, "/")
+        # Optimize & rescue contrast for E-Ink BEFORE base64-inlining into HTML so `pandoc --sandbox`
+        # never bloats multi-GB heap on 20-26 MP Docling figures (prevents swap thrashing & timeouts).
+        try:
+            from kit.heal_images import optimize_image_for_eink
+
+            opt_raw, _opt_st = optimize_image_for_eink(raw, rel)
+            opt_mime = _sniff_raster_mime(opt_raw)
+            if opt_mime:
+                raw = opt_raw
+                mime = opt_mime
+        except Exception:
+            pass
         data_uri = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
         return rel, data_uri
     return None

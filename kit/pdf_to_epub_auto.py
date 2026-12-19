@@ -342,6 +342,30 @@ def convert_pdf_auto(
                 extract_cover=True,
             )
 
+        if (isinstance(conv_res, dict) and conv_res.get("passed") is False) or not os.path.isfile(candidate):
+            err_list = conv_res.get("errors") if isinstance(conv_res, dict) else None
+            err_msg = (
+                "; ".join(str(e) for e in err_list)
+                if err_list
+                else f"conversion_did_not_produce_candidate:{candidate}"
+            )
+            return {
+                "pdf": pdf_abs,
+                "output_epub": out_abs,
+                "title": final_title,
+                "author": final_author,
+                "lang": final_lang,
+                "route": route,
+                "route_reason": route_info["reason"],
+                "intake_verdict": intake.get("verdict"),
+                "scanned_ratio": intake.get("scanned_ratio"),
+                "conversion": conv_res,
+                "pipeline_passed": False,
+                "verification_status": "CONVERSION_FAILED",
+                "error": err_msg,
+                "passed": False,
+            }
+
         pipe_res = run_pipeline(
             epub_path=candidate,
             mode="only",

@@ -1153,6 +1153,14 @@ def clean_ocr_quote_gibberish(body) -> int:
         (re.compile(r"\b([Ll])['’]\s+một\b"), r"\1ời một"),
         (re.compile(r"\b([Ss])['’]\s+ưu\s+tiên\b"), r"\1ự ưu tiên"),
         (re.compile(r"\b([Dd])['’]\s*a\s+(theo|vào|trên)\b"), r"\1ựa \2"),
+        (re.compile(r"\b([Hh])['’]\s*p\b"), r"\1ợp"),
+        (re.compile(r"\b([Gg])['’]\s*i\b"), r"\1ợi"),
+        (re.compile(r"\b([Mm])['’]\s*c\b"), r"\1ực"),
+        (re.compile(r"\b([Vv])['’]\s*c\b"), r"\1ực"),
+        (re.compile(r"\b([Ll])['’]\s*c\b"), r"\1ực"),
+        (re.compile(r"\b([Ll])u['’]\s*n\b"), r"\1uận"),
+        (re.compile(r"\b([Cc])h['’]\s*ng\b"), r"\1hừng"),
+        (re.compile(r"\b([Mm])['’]\s*t\b"), r"\1ột"),
     )
 
     def _fix_text(text: str) -> tuple[str, int]:
