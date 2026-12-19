@@ -379,9 +379,21 @@ def convert_pdf_auto(
         }
 
         all_passed = bool(pipe_res.get("passed")) and bool(sanity_res.get("ok"))
+        saved_failed_candidate = None
         if all_passed:
             os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
             shutil.copy2(candidate, out_abs)
+        else:
+            # Preserve the converted candidate EPUB so long OCR runs are never lost when a gate fails
+            src_keep = pipe_res.get("failed_candidate_path") if isinstance(pipe_res, dict) else None
+            src_keep = src_keep if (src_keep and os.path.isfile(src_keep)) else (candidate if os.path.isfile(candidate) else None)
+            if src_keep:
+                os.makedirs(os.path.dirname(out_abs) or ".", exist_ok=True)
+                saved_failed_candidate = out_abs + ".failed-candidate.epub"
+                shutil.copy2(src_keep, saved_failed_candidate)
+
+    gates_map = (pipe_res.get("gate") or {}).get("gates") or {} if isinstance(pipe_res, dict) else {}
+    failed_gates = {k: v for k, v in gates_map.items() if isinstance(v, dict) and not v.get("ok", True)}
 
     boox_res = None
     if all_passed and push_boox:
@@ -390,6 +402,7 @@ def convert_pdf_auto(
     return {
         "pdf": pdf_abs,
         "output_epub": out_abs,
+        "failed_candidate_epub": saved_failed_candidate,
         "title": final_title,
         "author": final_author,
         "lang": final_lang,
@@ -407,6 +420,7 @@ def convert_pdf_auto(
         },
         "pipeline_passed": bool(pipe_res.get("passed")),
         "verification_status": pipe_res.get("verification_status"),
+        "failed_gates": failed_gates,
         "readability_sanity": sanity_res,
         "boox_push": boox_res,
         "passed": all_passed and (boox_res["ok"] if boox_res is not None else True),
