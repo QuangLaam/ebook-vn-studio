@@ -10,7 +10,7 @@ Guidance for AI agents (Antigravity, Claude Code, Codex, Cursor, Gemini CLI) wor
    - Rootless, 100% reversible USB-C/ADB optimizer for Boox OS 3.5–4.x (e.g., Boox Go 6 2GB RAM).
    - Deploys KOReader + 235k offline English–Vietnamese StarDict + `offlinetranslate.koplugin` + `onyxbooxsync`, MD5-deduped `push-book` / `sync-books` with automatic `rescan-library`, and Markdown highlight extraction.
 2. **Door 2 — Calibre Vietnamese EPUB Studio** (`kit/`, `skills/ebook-vn-studio/`, `docs/ebook-workflow.md`):
-   - Security-hardened, 100% offline PDF/EPUB intake, glossary-first & `[BOOK CONTEXT]` voice/pronoun pre-translation gates, Calibre `Ebook Translator` diagnostics & patching, Design 101 Vietnamese editorial layout (`fiction` / `nonfiction` + Blitz/Readium `design101-foundation.css`), 4D source-vs-translation parity, risk-based exception audit, and transactional multi-gate verification.
+   - Security-hardened, 100% offline PDF/EPUB intake, glossary-first & `[BOOK CONTEXT]` voice/pronoun pre-translation gates, Calibre `Ebook Translator` diagnostics & patching, Design 101 Vietnamese editorial layout (`fiction` / `nonfiction` + Blitz/Readium `design101-foundation.css`), 4D source-vs-translation parity, risk-based exception audit, **selective proofreading patch loop (`kit/patch_epub.py`)**, and transactional multi-gate verification.
 3. **Door 3 — Surgical Reading, Book Compass & Practice Forge** (`skills/read-surgeon/`, `skills/book-compass/`, `skills/practice-forge/`, `docs/reading-practice-workflow.md`):
    - Active reading & real-world skill crystallization loop: TOC surgery, 4-level sentence-cutting drills, 3-level question-compression drills, blind highlight grading, and 2-line memory lock (`read-surgeon`) → practice-gated book expansion & chapter dedup map (`book-compass`) → anti-blackbox co-pilot skill forging (`practice-forge`).
 
@@ -34,7 +34,7 @@ Always read the canonical `SKILL.md` (and linked workflow/reference doc) before 
 2. **Zero Secret, Copyright & Personal Data Leakage:**
    - NEVER read, echo, or serialize `api_keys` from `~/Library/Preferences/calibre/plugins/ebook_translator.json`. Use `doctor_and_patch.py --check --json`, which exposes `has_api_key: bool` only.
    - NEVER commit copyrighted ebooks (`*.epub`, `*.pdf`, `*.mobi`, `*.azw*`, `*.kfx`, `*.kepub`, `*.docx`), SQLite caches, backups, APKs/dictionaries, personal highlights, reading journals, or forged personal skills.
-   - Store all runtime caches, backups, and personal artifacts strictly inside gitignored `workspace/` (`workspace/boox-cache/`, `workspace/boox-backups/`, `workspace/boox-highlights/`, `workspace/reading-journal/`, `workspace/forged-skills/`, `workspace/backups/`, `workspace/docling-venv/`, `workspace/docling-models/`), and verify `git check-ignore` before writing personal records.
+   - Store all runtime caches, backups, and personal artifacts strictly inside gitignored `workspace/` (`workspace/boox-cache/`, `workspace/boox-backups/`, `workspace/boox-highlights/`, `workspace/reading-journal/`, `workspace/forged-skills/`, `workspace/backups/`, `workspace/patch-jobs/`, `workspace/docling-venv/`, `workspace/docling-models/`), and verify `git check-ignore` before writing personal records.
 3. **100% Offline `kit/` Runtime:** NEVER add network imports (`urllib`, `requests`, `httpx`, `aiohttp`, `socket`, `http.client`) inside `kit/*.py` (enforced by `.githooks/pre-commit`). Always run `kit/*.py` through Calibre's signed Python runtime (`/Applications/calibre.app/Contents/MacOS/calibre-debug -e kit/<script>.py -- <args>`), never bare system `python3` (which lacks Calibre's bundled `lxml`/EPUB stack).
 4. **Ebook Quality Gates:**
    - Run `pdf_intake.py --strict --json` before feeding any `.pdf` into Calibre; if blocked, verify offline environment and convert with `pdf_docling_epub.py` (or `pdf_to_clean_epub.py`) first.
@@ -55,6 +55,7 @@ Keep repository hooks active (`git config core.hooksPath .githooks`), and run th
 - **Offline `kit/` regression suites:**
   - `/Applications/calibre.app/Contents/MacOS/calibre-debug -e kit/test_pipeline_v22.py`
   - `/Applications/calibre.app/Contents/MacOS/calibre-debug -e kit/test_layout_foundation.py`
+  - `/Applications/calibre.app/Contents/MacOS/calibre-debug -e kit/test_patch_epub.py`
 - **Shell & diff hygiene:**
   - `bash -n skills/boox-ereader-optimizer/scripts/boox-optimize.sh .githooks/pre-commit`
   - `git diff --check`

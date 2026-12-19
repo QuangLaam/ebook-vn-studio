@@ -250,6 +250,9 @@ def run_epub_gate(
                             ocr_gibberish_paras += 1
                         for m_st in _ocr_stutter_re.finditer(prose_txt):
                             tok_st = m_st.group(0)
+                            tok_lo = tok_st.lower()
+                            if tok_lo in ("mmm", "hmm", "zzz", "zzzz", "shhh", "brrr", "xxx"):
+                                continue
                             if tok_st[0].lower() == tok_st[1].lower() and not (
                                 tok_st[0] == "L" and tok_st[1] == "l" and tok_st[2:].lower().startswith(("oyd", "an"))
                             ):

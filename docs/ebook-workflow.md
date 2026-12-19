@@ -75,4 +75,34 @@ KIT="./kit"
 # 6. Kiểm định chất lượng 9 cổng
 "$CALIBRE_PY" -e "$KIT/epub_gate.py" -- "/duong/dan/sach-dich.epub" \
   --mode only --source "/duong/dan/sach-goc.epub" --strict --json
+
+# 7. Hiệu đính chọn lọc sau DeepSeek (Phiếu vá chọn lọc — không dịch lại từ Calibre)
+# Xem hướng dẫn chi tiết & checklist: skills/ebook-vn-studio/references/selective-proofread-workflow.md
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- extract \
+  --translated "/duong/dan/sach-dich.epub" --source "/duong/dan/sach-goc.epub" \
+  --hotspot-top 5 --include-toc \
+  --out "./workspace/patch-jobs/<slug>/ticket.json" --json
+
+# (Tùy chọn khi >35 đoạn) Tách lô biên tập song song & gộp kiểm tra độ khớp từ / mùi AI / ngoặc thẳng
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- split \
+  --ticket "./workspace/patch-jobs/<slug>/ticket.json" --batches 5 \
+  --out-dir "./workspace/patch-jobs/<slug>/batches" --json
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- merge \
+  --base "./workspace/patch-jobs/<slug>/ticket.json" \
+  --inputs "./workspace/patch-jobs/<slug>/batches/part1_edited.json,./workspace/patch-jobs/<slug>/batches/part2_edited.json" \
+  --out "./workspace/patch-jobs/<slug>/ticket_edited.json" --min-overlap 0.25 --json
+
+# Áp bản vá có sao lưu tự động, bảo toàn chú thích/ảnh, chuẩn hóa ngoặc cong & kiểm tra 10 cổng
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- apply \
+  --translated "/duong/dan/sach-dich.epub" \
+  --ticket "./workspace/patch-jobs/<slug>/ticket_edited.json" \
+  --source "/duong/dan/sach-goc.epub" \
+  --term-rules "./workspace/patch-jobs/<slug>/term_rules.json" \
+  --normalize-typography --stitch-splits --dedup-parentheticals \
+  --require-source --tone-style old --json
+
+# Bảng đối chiếu chỉ số trước & sau hiệu đính
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- diff-report \
+  --before "./workspace/backups/<ten-ban-sao-luu>.epub" \
+  --after "/duong/dan/sach-dich.epub" --source "/duong/dan/sach-goc.epub" --json
 ```

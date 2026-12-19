@@ -1,0 +1,12 @@
+{
+  "description": "Unambiguous 1-to-1 terminology unification rules for patch_epub.py apply --term-rules. Never put polysemous everyday words here (e.g. cha mẹ, trắng, đen); handle context-dependent words via ticket editing only.",
+  "replacements": [
+    {
+      "pattern": "\\bEXAMPLE_WRONG_TERM\\b",
+      "replace": "EXAMPLE_CANONICAL_TERM",
+      "case_sensitive": true,
+      "skip_citations": true,
+      "label": "EXAMPLE_WRONG_TERM->EXAMPLE_CANONICAL_TERM"
+    }
+  ]
+}

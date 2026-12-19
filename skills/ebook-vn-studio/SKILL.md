@@ -14,7 +14,7 @@ CALIBRE_PY="/Applications/calibre.app/Contents/MacOS/calibre-debug"
 # Always pass `-e <script.py> -- <script-args>` so calibre-debug forwards flags to the script.
 ```
 
-See [references/design-101-ebook-vi.md](references/design-101-ebook-vi.md) for the Design 101 layout specification and source-parity thresholds.
+See [references/design-101-ebook-vi.md](references/design-101-ebook-vi.md) for the Design 101 layout specification and source-parity thresholds, and [references/selective-proofread-workflow.md](references/selective-proofread-workflow.md) for the post-DeepSeek selective proofreading patch loop.
 
 ---
 
@@ -122,4 +122,30 @@ Isolate ONLY high-risk chapters/paragraphs (suspected silent truncation, untrans
 ```bash
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/audit_exceptions.py -- \
   "<translated_epub>" --source "<source_epub>" --mode only --json
+```
+
+### 7. Selective Proofreading Patch Loop (Post-DeepSeek, Zero Re-Translation)
+Fix style hotspots, terminology drift, factual mistranslations, curly quotes, ellipses, repeated English parentheticals, and mid-sentence splits **directly on an already-translated EPUB without re-translating in Calibre**. See [references/selective-proofread-workflow.md](references/selective-proofread-workflow.md) and [templates/term-rules.template.json](templates/term-rules.template.json) for full checklist and guardrails:
+```bash
+# 1. Extract only flagged paragraphs (+ optional TOC) into workspace/patch-jobs/<slug>/ticket.json
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- extract \
+  --translated "<translated_epub>" --source "<source_epub>" --hotspot-top 5 --include-toc \
+  --out "~/ebook-vn-studio/workspace/patch-jobs/<slug>/ticket.json" --json
+
+# 2. Optional: split large tickets into balanced parallel editing batches & merge with strict QA/overlap guards
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- split \
+  --ticket "<ticket.json>" --batches 5 --out-dir "<batches_dir>" --json
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- merge \
+  --base "<ticket.json>" --inputs "<part1_edited.json>,<part2_edited.json>" \
+  --out "<ticket_edited.json>" --min-overlap 0.25 --json
+
+# 3. Transactional apply (auto-backup + SHA-256 & overlap guards + inline tag preservation + 10-gate verification)
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- apply \
+  --translated "<translated_epub>" --ticket "<ticket_edited.json>" --source "<source_epub>" \
+  --term-rules "<term_rules.json>" --normalize-typography --stitch-splits --dedup-parentheticals \
+  --require-source --tone-style old --json
+
+# 4. Before/after proofreading scorecard
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- diff-report \
+  --before "<backup_epub>" --after "<translated_epub>" --source "<source_epub>" --json
 ```
