@@ -620,6 +620,18 @@ p.toc-num {{
   opacity: 0.72;
   margin: 0.35em 0 0.1em 0;
 }}
+p.list-topic {{
+  display: block;
+  margin: 1.15em 0 0.38em 0;
+  text-indent: 0;
+  text-align: left;
+  line-height: inherit;
+  page-break-after: avoid;
+  break-after: avoid;
+}}
+p.list-topic + ul, p.list-topic + ol {{
+  margin-top: 0.25em;
+}}
 {shared_editorial_tail}
 {EDITORIAL_END_MARKER_V3}
 """

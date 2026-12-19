@@ -20,7 +20,7 @@ from kit.css_foundation import is_dark_neutral_color, is_light_neutral_color
 from kit.epub_conformance import run_epub_conformance
 from kit.extract_glossary import load_keep_en_terms
 from kit.fix_toc import inspect_and_repair_toc
-from kit.heal_images import ink_spans, resolve_img_path, spans_overlap
+from kit.heal_images import MAX_EINK_GATE_MP, MAX_EINK_GATE_SIDE, ink_spans, resolve_img_path, spans_overlap
 from kit.polish_typography import COLOR_CLEAN_TAGS
 from kit.security import (
     DANGEROUS_TAGS,
@@ -110,10 +110,18 @@ def run_epub_gate(
     flattened_lists = 0
     mojibake_paras = 0
     ocr_gibberish_paras = 0
+    ocr_stutter_words = 0
+    oversized_eink_images = []
     non_conforming_tone_words = 0
     _vi_lo = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ"
     _vi_up = _vi_lo.upper()
     _ocr_gibberish_re = re.compile(rf"(?:[{_vi_lo}][{_vi_up}][{_vi_lo}{_vi_up}]+|[{_vi_lo}{_vi_up}]+[{_vi_up}][{_vi_lo}])")
+    _cons_lo = "bcdfghklmnpqrstvwxzđ"
+    _cons_up = _cons_lo.upper()
+    _vi_lo_all = "a-zàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
+    _ocr_stutter_re = re.compile(
+        rf"(?<!\w)(?:[{_cons_lo}][{_cons_up}]|[{_cons_up}][{_cons_lo}])[{_vi_lo_all}]+|(?<!\w)([{_cons_up}])\1[{_vi_lo_all}]{{2,}}"
+    )
     css_texts = []
 
     with zipfile.ZipFile(epub_path, "r") as zf:
@@ -134,6 +142,19 @@ def run_epub_gate(
                     has_editorial_css = True
                 if "@page" in css_txt:
                     has_page_margins = True
+                continue
+
+            if name.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                bname_l = os.path.basename(name).lower()
+                if "cover" not in bname_l:
+                    try:
+                        with Image.open(io.BytesIO(zf.read(name))) as im_chk:
+                            iw, ih = im_chk.size
+                            mp = (iw * ih) / 1_000_000.0
+                            if max(iw, ih) > MAX_EINK_GATE_SIDE or mp > MAX_EINK_GATE_MP:
+                                oversized_eink_images.append({"file": name, "size": [iw, ih], "mp": round(mp, 2)})
+                    except Exception:
+                        pass
                 continue
 
             if name.endswith((".xhtml", ".html", ".htm", ".ncx", ".opf")):
@@ -227,6 +248,12 @@ def run_epub_gate(
                             mojibake_paras += 1
                         if _ocr_gibberish_re.search(prose_txt):
                             ocr_gibberish_paras += 1
+                        for m_st in _ocr_stutter_re.finditer(prose_txt):
+                            tok_st = m_st.group(0)
+                            if tok_st[0].lower() == tok_st[1].lower() and not (
+                                tok_st[0] == "L" and tok_st[1] == "l" and tok_st[2:].lower().startswith(("oyd", "an"))
+                            ):
+                                ocr_stutter_words += 1
                         non_conforming_tone_words += ling["non_conforming_tone_words"]
                         br_count = len(p.findall(f".//{{{XHTML_NS}}}br"))
                         if br_count >= 4 and len(txt) >= 500:
@@ -284,6 +311,8 @@ def run_epub_gate(
                 and flattened_lists == 0
                 and mojibake_paras == 0
                 and ocr_gibberish_paras == 0
+                and ocr_stutter_words == 0
+                and len(oversized_eink_images) == 0
                 and tone_ratio_ok
                 and active_incomplete_vi_fonts == 0
             ),
@@ -297,6 +326,9 @@ def run_epub_gate(
             "tone_style": tone_style,
             "mojibake_paras": mojibake_paras,
             "ocr_gibberish_paras": ocr_gibberish_paras,
+            "ocr_stutter_words": ocr_stutter_words,
+            "oversized_eink_images": len(oversized_eink_images),
+            "oversized_eink_samples": oversized_eink_images[:5],
             "non_conforming_tone_words": non_conforming_tone_words,
             "embedded_fonts_checked": font_report["fonts_checked"],
             "active_incomplete_vi_fonts": active_incomplete_vi_fonts,

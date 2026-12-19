@@ -92,6 +92,7 @@ def run_pipeline(
             "stitched": img_res["stitched_count"],
             "strips_merged": img_res.get("strips_merged", 0),
             "dedup": img_res["bilingual_dedup_count"],
+            "eink_optimized": img_res.get("eink_optimized", {}),
         },
         "typography": typo_res,
         "toc_repaired": {

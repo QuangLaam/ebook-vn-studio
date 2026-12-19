@@ -11,7 +11,11 @@
 
 ## Chuyển đổi PDF sang EPUB chuẩn hóa không lỗi (1 lệnh duy nhất)
 
-Dùng `kit/pdf_to_epub_auto.py` để tự động phân luồng đúng động cơ theo chất lượng PDF gốc, áp dụng bố cục Design 101, kiểm định 10 cổng + cổng chống gộp đoạn / xé lẻ chương, và tùy chọn đẩy thẳng lên Boox:
+Dùng `kit/pdf_to_epub_auto.py` để tự động phân luồng đúng động cơ theo chất lượng PDF gốc, áp dụng bố cục Design 101, tự động sửa lỗi OCR & tối ưu ảnh E-Ink, kiểm định 10 cổng + cổng chống gộp đoạn / xé lẻ chương, và tùy chọn đẩy thẳng lên Boox:
+
+- **Tự sửa lỗi OCR tiếng Việt thường gặp:** sửa lặp chữ đầu (`đĐặt`, `QQuyển`), ký tự ngoại lai giống chữ Latin trong mã giấy phép, dấu phẩy thấp lạc (`‚`), dấu nháy rớt dấu (`l' i` → *lợi*, `l'a chọn` → *lựa chọn*, `l' một` → *lời một*, `s' ưu tiên` → *sự ưu tiên*, `d' a` → *dựa*), chữ hoa đầu đoạn bị tách khoảng trắng (`B ạn`, `K hi`, `A pprendre`), tiêu đề bị gãy đôi sang dòng kế tiếp, và chuẩn hóa các danh sách đánh số/gạch đầu dòng lộn xộn thành mục **1 → N** đồng bộ kèm danh sách con gọn gàng.
+- **Tối ưu ảnh sẵn cho màn E-Ink:** thu gọn ảnh quá lớn về cạnh dài tối đa `1600px` (chống giật/không mở được trên máy RAM 2 GB) và tự chuyển các sơ đồ tròn/biểu đồ phẳng nền màu trung tính dễ bị xám đặc sang nền giấy sáng chữ đen rõ nét (giữ nguyên bìa sách, logo nhỏ và ảnh chân dung).
+- **Chốt chặn kiểm định tự động:** báo lỗi ngay nếu còn lặp chữ đầu (`ocr_stutter_words > 0`) hoặc còn ảnh quá khổ cho E-Ink (`oversized_eink_images > 0`), đồng thời xuất thêm thống kê `images_eink` và `ocr_and_layout_repairs` trong kết quả.
 
 ```bash
 CALIBRE_PY="/Applications/calibre.app/Contents/MacOS/calibre-debug"

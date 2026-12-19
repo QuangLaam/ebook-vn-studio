@@ -1148,6 +1148,11 @@ def clean_ocr_quote_gibberish(body) -> int:
         (re.compile(r"\b([Cc])u['’]\s*c\b"), r"\1uộc"),
         (re.compile(r"\b([Ll])ư['’]\s*t\b"), r"\1ượt"),
         (re.compile(r"\b([Bb])['’]\s+(lẽ|những|chất|vì|cách|các|một)\b"), r"\1ởi \2"),
+        (re.compile(r"\b([Ll])['’]\s*i\b"), r"\1ợi"),
+        (re.compile(r"\b([Ll])['’]\s*a\s+chọn\b"), r"\1ựa chọn"),
+        (re.compile(r"\b([Ll])['’]\s+một\b"), r"\1ời một"),
+        (re.compile(r"\b([Ss])['’]\s+ưu\s+tiên\b"), r"\1ự ưu tiên"),
+        (re.compile(r"\b([Dd])['’]\s*a\s+(theo|vào|trên)\b"), r"\1ựa \2"),
     )
 
     def _fix_text(text: str) -> tuple[str, int]:
@@ -1212,6 +1217,458 @@ def clean_ocr_quote_gibberish(body) -> int:
                 el.tail = new_t
                 total_fixes += n
     return total_fixes
+
+
+def clean_ocr_stutter_doubles(body) -> int:
+    """Repair OCR doubled initial consonants across mismatched case (e.g., 'đĐặt' -> 'đặt', 'Đđặt' -> 'Đặt', 'tTại' -> 'tại')."""
+    cons_lo = "bcdfghklmnpqrstvwxzđ"
+    cons_up = cons_lo.upper()
+    vi_lo_all = "a-zàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
+    stutter_lu_re = re.compile(rf"(?<!\w)([{cons_lo}])([{cons_up}])([{vi_lo_all}]+)")
+    stutter_ul_re = re.compile(rf"(?<!\w)([{cons_up}])([{cons_lo}])([{vi_lo_all}]+)")
+    stutter_uu_re = re.compile(rf"(?<!\w)([{cons_up}])\1([{vi_lo_all}]{{2,}})")
+    # Stray Cyrillic lookalikes inside Latin/Vietnamese words or slash-delimited permit codes
+    cyr_map = str.maketrans({
+        "А": "A", "В": "B", "С": "C", "Е": "E", "Н": "H", "І": "I",
+        "К": "K", "М": "M", "О": "O", "Р": "P", "Т": "T", "Х": "X",
+        "а": "a", "с": "c", "е": "e", "о": "o", "р": "p", "х": "x",
+    })
+    cyr_in_latin_re = re.compile(r"[A-Za-z0-9/\-]*[\u0400-\u04FF][A-Za-z0-9/\-\u0400-\u04FF]*")
+
+    def _fix_stutter(text: str) -> tuple[str, int]:
+        if not text:
+            return text, 0
+        fixes = 0
+
+        def _rep_lu(m: re.Match) -> str:
+            nonlocal fixes
+            c1, c2, rest = m.group(1), m.group(2), m.group(3)
+            if c1.lower() != c2.lower():
+                return m.group(0)
+            fixes += 1
+            return c1 + rest
+
+        def _rep_ul(m: re.Match) -> str:
+            nonlocal fixes
+            c1, c2, rest = m.group(1), m.group(2), m.group(3)
+            if c1.lower() != c2.lower():
+                return m.group(0)
+            if c1 == "L" and c2 == "l" and rest.lower().startswith(("oyd", "an")):
+                return m.group(0)
+            fixes += 1
+            return c1 + rest
+
+        def _rep_uu(m: re.Match) -> str:
+            nonlocal fixes
+            c1, rest = m.group(1), m.group(2)
+            # Only fix when followed by >= 2 lowercase chars (e.g., 'QQuyển' -> 'Quyển', never acronyms)
+            fixes += 1
+            return c1 + rest
+
+        def _rep_cyr(m: re.Match) -> str:
+            nonlocal fixes
+            tok = m.group(0)
+            # Require at least one Latin letter or digit in the same token so real Cyrillic prose stays untouched
+            if not re.search(r"[A-Za-z0-9]", tok):
+                return tok
+            mapped = tok.translate(cyr_map)
+            if mapped != tok:
+                fixes += 1
+            return mapped
+
+        out = stutter_lu_re.sub(_rep_lu, text)
+        out = stutter_ul_re.sub(_rep_ul, out)
+        out = stutter_uu_re.sub(_rep_uu, out)
+        out = cyr_in_latin_re.sub(_rep_cyr, out)
+        # Replace stray low-9 comma (U+201A) OCR artifact with standard ASCII comma
+        if "\u201a" in out:
+            n_lc = out.count("\u201a")
+            out = out.replace("\u201a", ",")
+            fixes += n_lc
+        return out, fixes
+
+    total_fixes = 0
+    for el in body.iter():
+        if not isinstance(el.tag, str) or is_code_element(el):
+            continue
+        if el.text:
+            new_t, n = _fix_stutter(el.text)
+            if n:
+                el.text = new_t
+                total_fixes += n
+        if el.tail:
+            new_t, n = _fix_stutter(el.tail)
+            if n:
+                el.tail = new_t
+                total_fixes += n
+    return total_fixes
+
+
+def heal_split_dropcap_spaces(body) -> int:
+    """Rejoin decorative PDF drop-cap letters split by a stray space (e.g., 'B ạn' -> 'Bạn',
+    'K hi' -> 'Khi', 'N goài' -> 'Ngoài', 'A pprendre' -> 'Apprendre')."""
+    vi_up_c = "A-ZÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴĐ"
+    vi_lo_c = "a-zàáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ"
+    dc_re = re.compile(rf"^([{vi_up_c}])\s+([{vi_lo_c}]{{1,10}})\b")
+    # Valid 1-letter words in VN/EN that legitimately stand alone before a space
+    keep_standalone = frozenset({"A", "I", "O", "Ý", "Ở", "Ô", "Í", "Ư"})
+    # Valid 1-letter words that may precede these normal lowercase fragments
+    bad_frags = frozenset({"pprendre"})
+    fixed = 0
+    for el in body.iter():
+        if not isinstance(el.tag, str) or localname(el) not in ("p", "li") or is_code_element(el):
+            continue
+        if not el.text:
+            continue
+        raw_t = el.text
+        lead_ws = raw_t[: len(raw_t) - len(raw_t.lstrip())]
+        stripped = raw_t.lstrip()
+        m = dc_re.match(stripped)
+        if not m:
+            continue
+        c1, frag = m.group(1), m.group(2)
+        if c1 in keep_standalone and frag not in bad_frags:
+            continue
+        el.text = lead_ws + c1 + frag + stripped[m.end() :]
+        fixed += 1
+    return fixed
+
+
+def merge_split_headings(body) -> int:
+    """Merge consecutive identical-level headings when the second starts lowercase (e.g., wrapped h2)."""
+    merged = 0
+    for container in [body] + list(body.iter()):
+        if not isinstance(container.tag, str) or localname(container) not in ("body", "section", "article", "div"):
+            continue
+        children = list(container)
+        idx = 0
+        while idx + 1 < len(children):
+            h0, h1 = children[idx], children[idx + 1]
+            if (
+                isinstance(h0.tag, str)
+                and isinstance(h1.tag, str)
+                and localname(h0) in ("h1", "h2", "h3", "h4")
+                and localname(h0) == localname(h1)
+            ):
+                t0 = " ".join("".join(h0.itertext()).split()).strip()
+                t1 = " ".join("".join(h1.itertext()).split()).strip()
+                if t0 and t1 and t1[0].islower():
+                    _merge_element_into(h0, h1, sep=" ")
+                    container.remove(h1)
+                    children.pop(idx + 1)
+                    merged += 1
+                    continue
+            idx += 1
+    # Also handle Pandoc <section><h2>Part 1</h2></section><section><h2>lowercase cont...</h2>...</section>
+    for container in [body] + list(body.iter()):
+        if not isinstance(container.tag, str) or localname(container) not in ("body", "section", "article", "div"):
+            continue
+        children = list(container)
+        idx = 0
+        while idx + 1 < len(children):
+            s0, s1 = children[idx], children[idx + 1]
+            if (
+                isinstance(s0.tag, str)
+                and isinstance(s1.tag, str)
+                and localname(s0) == "section"
+                and localname(s1) == "section"
+                and len(s0) == 1
+                and len(s1) >= 1
+                and localname(s0[0]) in ("h1", "h2", "h3", "h4")
+                and localname(s0[0]) == localname(s1[0])
+            ):
+                t0 = " ".join("".join(s0[0].itertext()).split()).strip()
+                t1 = " ".join("".join(s1[0].itertext()).split()).strip()
+                if t0 and t1 and t1[0].islower() and not s0.get("id") and not s1.get("id"):
+                    _merge_element_into(s0[0], s1[0], sep=" ")
+                    for rem in list(s1)[1:]:
+                        s1.remove(rem)
+                        s0.append(rem)
+                    container.remove(s1)
+                    children.pop(idx + 1)
+                    merged += 1
+                    continue
+            idx += 1
+    return merged
+
+
+def _merge_element_into(dst, src, sep: str = " ") -> None:
+    """Append src's text and inline children into dst cleanly."""
+    src_lead = (src.text or "").lstrip()
+    if len(dst) == 0:
+        dst.text = ((dst.text or "").rstrip() + sep + src_lead).strip() if (dst.text or "").strip() else src_lead
+    else:
+        last_c = dst[-1]
+        last_c.tail = ((last_c.tail or "").rstrip() + sep + src_lead) if src_lead else (last_c.tail or "")
+    for sub in list(src):
+        src.remove(sub)
+        dst.append(sub)
+
+
+def heal_ocr_list_structures(body) -> dict:
+    """Repair Docling/PDF-OCR broken list sequences:
+    1. Merge mid-sentence lowercase <li> continuations (and lowercase <p> immediately following a list).
+    2. Unwrap false single-item <ol>/<ul> around bibliographic/CIP paragraphs.
+    3. Normalize inconsistent mixed topic+subquestion list runs (e.g., <ol><li>1. Topic</li></ol>,
+       <ul>sub-questions</ul>, <p>2. Topic</p>, <ul>Topic 3 + sub-questions</ul>, <ol>Topic 7 + sub-questions</ol>)
+       into uniform <p class="list-topic"><strong>N. Title.</strong> ...</p> + single-level <ul> sub-questions,
+       preserving intervening <figure> elements cleanly without breaking a topic from its list."""
+    stats = {"li_merged": 0, "p_list_merged": 0, "single_lists_unwrapped": 0, "topic_runs_normalized": 0}
+    term_re = re.compile(r'[.?!:;…)"”’\]]$')
+    cip_re = re.compile(r"(?:\bI\.\s+[A-ZĐÀ-Ỹ]|\bISBN\b|\bBiểu ghi\b|\bXuất bản\b|\bTác giả\b)")
+    num_p_re = re.compile(r"^(\d{1,2})\.\s+([A-ZÀ-ỸĐ].{8,})")
+    lead_split_re = re.compile(r"^([A-ZÀ-ỸĐ][^.:;\n]{4,95}?)([.:])(?:\s+|$)(.*)$", re.DOTALL)
+    vi_upper_start = re.compile(r"^[A-ZÀ-ỸĐ]")
+
+    def _is_topic_li_text(txt: str) -> bool:
+        if not txt or not vi_upper_start.match(txt):
+            return False
+        if len(txt) >= 120 and lead_split_re.match(txt):
+            # Exclude single long question items that are clearly sub-questions rather than topic intros
+            if txt.endswith("?") and not re.search(r"(?:gồm:|như sau:|câu hỏi sau:|:\s*$)", txt):
+                # Allow if it has an explicit colon lead-in + multiple sentences (e.g., "Đặt Câu hỏi về sự Rõ ràng: ...?")
+                m_ld = lead_split_re.match(txt)
+                if m_ld and m_ld.group(2) == ":" and ". " in m_ld.group(3):
+                    return True
+                return False
+            return True
+        if len(txt) >= 55 and re.search(r"(?:câu hỏi\s+\S+.*gồm:|những câu hỏi sau:|hướng dẫn sau:|gồm:)\s*$", txt, re.I):
+            return True
+        return False
+
+    def _format_topic_p(txt: str, num_label: str | None) -> etree._Element:
+        clean = " ".join(txt.split()).strip()
+        # Strip any pre-existing leading number so we never produce "2. 2. Title"
+        m_pre = re.match(r"^(\d{1,2})\.\s+(.*)$", clean)
+        if m_pre:
+            clean = m_pre.group(2).strip()
+        p_el = etree.Element(f"{{{XHTML_NS}}}p")
+        p_el.set("class", "list-topic")
+        p_el.set("dir", "auto")
+        p_el.set("lang", "vi")
+        prefix = f"{num_label}. " if num_label else ""
+        m_ld = lead_split_re.match(clean)
+        strong = etree.SubElement(p_el, f"{{{XHTML_NS}}}strong")
+        if m_ld:
+            strong.text = f"{prefix}{m_ld.group(1).strip()}{m_ld.group(2)}"
+            rest = m_ld.group(3).strip()
+            strong.tail = f" {rest}" if rest else ""
+        else:
+            strong.text = f"{prefix}{clean}"
+        return p_el
+
+    def _make_ul(items: list[str]) -> etree._Element:
+        ul = etree.Element(f"{{{XHTML_NS}}}ul")
+        for it in items:
+            li = etree.SubElement(ul, f"{{{XHTML_NS}}}li")
+            li.set("dir", "auto")
+            li.set("lang", "vi")
+            li.text = it
+        return ul
+
+    # Pass 1: Merge broken lowercase <li> continuations inside every <ul>/<ol>
+    for lst in list(body.iter()):
+        if not isinstance(lst.tag, str) or localname(lst) not in ("ul", "ol"):
+            continue
+        in_nav = any(isinstance(a.tag, str) and localname(a) == "nav" for a in lst.iterancestors())
+        if in_nav:
+            continue
+        lis = [c for c in list(lst) if isinstance(c.tag, str) and localname(c) == "li"]
+        idx = 0
+        while idx + 1 < len(lis):
+            li0, li1 = lis[idx], lis[idx + 1]
+            # Do not merge across nested lists
+            if any(isinstance(c.tag, str) and localname(c) in ("ul", "ol") for c in li0):
+                idx += 1
+                continue
+            t0 = " ".join("".join(li0.itertext()).split()).strip()
+            t1 = " ".join("".join(li1.itertext()).split()).strip()
+            if (
+                t0
+                and t1
+                and t1[0].islower()
+                and not term_re.search(t0)
+            ):
+                _merge_element_into(li0, li1, sep=" ")
+                lst.remove(li1)
+                lis.pop(idx + 1)
+                stats["li_merged"] += 1
+                continue
+            idx += 1
+
+    # Pass 2: Work per direct block container (body / section / article / div)
+    for container in [body] + list(body.iter()):
+        if not isinstance(container.tag, str) or localname(container) not in ("body", "section", "article", "div"):
+            continue
+        in_nav = container is not body and any(
+            isinstance(a.tag, str) and localname(a) == "nav" for a in [container] + list(container.iterancestors())
+        )
+        if in_nav or "toc" in (container.get("class") or "").lower():
+            continue
+
+        # 2a: Rejoin lowercase <p> immediately following a list into the last <li> when <li> is unclosed
+        children = list(container)
+        i = 0
+        while i + 1 < len(children):
+            c0, c1 = children[i], children[i + 1]
+            if (
+                isinstance(c0.tag, str)
+                and isinstance(c1.tag, str)
+                and localname(c0) in ("ul", "ol")
+                and localname(c1) == "p"
+            ):
+                lis0 = [c for c in c0 if isinstance(c.tag, str) and localname(c) == "li"]
+                p_txt = " ".join("".join(c1.itertext()).split()).strip()
+                if lis0 and p_txt and p_txt[0].islower():
+                    last_txt = " ".join("".join(lis0[-1].itertext()).split()).strip()
+                    if last_txt and not term_re.search(last_txt):
+                        _merge_element_into(lis0[-1], c1, sep=" ")
+                        container.remove(c1)
+                        children.pop(i + 1)
+                        stats["p_list_merged"] += 1
+                        continue
+            i += 1
+
+        # 2b: Normalize contiguous runs of <ol>/<ul> + standalone <p>N. Title...</p> + intervening <figure>
+        #     ONLY when the run contains at least one parent-topic block mixed with sub-items.
+        children = list(container)
+        i = 0
+        while i < len(children):
+            el = children[i]
+            if not isinstance(el.tag, str) or localname(el) not in ("ol", "ul"):
+                i += 1
+                continue
+            # Check standalone bibliographic/CIP single-item list first
+            next_el = children[i + 1] if i + 1 < len(children) else None
+            lis_only = [c for c in el if isinstance(c.tag, str) and localname(c) == "li"]
+            if len(lis_only) == 1:
+                only_txt = " ".join("".join(lis_only[0].itertext()).split()).strip()
+                next_is_list = next_el is not None and isinstance(next_el.tag, str) and localname(next_el) in ("ol", "ul")
+                if not next_is_list and (cip_re.search(only_txt) or (len(only_txt) >= 120 and not only_txt.endswith(":"))):
+                    p_new = etree.Element(f"{{{XHTML_NS}}}p")
+                    p_new.text = only_txt
+                    pos = list(container).index(el)
+                    container.insert(pos, p_new)
+                    container.remove(el)
+                    children = list(container)
+                    stats["single_lists_unwrapped"] += 1
+                    continue
+
+            # Expand contiguous run of ol/ul, <p>N. Title...</p>, and <figure>
+            run_end = i + 1
+            while run_end < len(children):
+                nxt = children[run_end]
+                if not isinstance(nxt.tag, str):
+                    break
+                nt = localname(nxt)
+                if nt in ("ol", "ul"):
+                    run_end += 1
+                    continue
+                if nt == "p":
+                    pt = " ".join("".join(nxt.itertext()).split()).strip()
+                    if num_p_re.match(pt):
+                        run_end += 1
+                        continue
+                if nt == "figure" and run_end + 1 < len(children):
+                    after_fig = children[run_end + 1]
+                    if isinstance(after_fig.tag, str) and localname(after_fig) in ("ol", "ul"):
+                        run_end += 1
+                        continue
+                break
+
+            run = children[i:run_end]
+            # Parse run into sequential tokens: ('topic', txt, has_explicit_num), ('sub', txt), ('fig', el)
+            tokens: list[tuple[str, object]] = []
+            has_ol = False
+            has_explicit_num = False
+            has_sub_after_topic = False
+            topic_count = 0
+            nested_skip = False
+            for node in run:
+                nt = localname(node)
+                if nt == "figure":
+                    tokens.append(("fig", node))
+                elif nt == "p":
+                    pt = " ".join("".join(node.itertext()).split()).strip()
+                    m_np = num_p_re.match(pt)
+                    if m_np:
+                        has_explicit_num = True
+                        topic_count += 1
+                        tokens.append(("topic", (pt, m_np.group(1))))
+                    else:
+                        nested_skip = True
+                        break
+                elif nt in ("ol", "ul"):
+                    if nt == "ol":
+                        has_ol = True
+                    lis_n = [c for c in node if isinstance(c.tag, str) and localname(c) == "li"]
+                    for li_c in lis_n:
+                        if any(isinstance(sc.tag, str) and localname(sc) in ("ul", "ol") for sc in li_c):
+                            nested_skip = True
+                            break
+                        lt = " ".join("".join(li_c.itertext()).split()).strip()
+                        if not lt:
+                            continue
+                        if _is_topic_li_text(lt):
+                            topic_count += 1
+                            m_np = num_p_re.match(lt)
+                            if m_np:
+                                has_explicit_num = True
+                            tokens.append(("topic", (lt, m_np.group(1) if m_np else None)))
+                        else:
+                            if topic_count > 0:
+                                has_sub_after_topic = True
+                            tokens.append(("sub", lt))
+                    if nested_skip:
+                        break
+
+            # Only rewrite if this run genuinely mixes >= 1 parent topic block with sub-items
+            # (or spans >= 2 blocks with explicit numbering mismatch like <ol>1</ol><ul>...</ul><p>2.</p>)
+            if not nested_skip and topic_count >= 1 and (has_sub_after_topic or (len(run) >= 2 and (has_ol or has_explicit_num))):
+                # Group into segments: leading subs (rare), then each topic -> its subs -> trailing figures
+                # Note: hold any <figure> seen inside a topic's sub-questions so it lands right AFTER that topic's <ul>
+                new_nodes: list[etree._Element] = []
+                use_numbers = has_ol or has_explicit_num or topic_count >= 3
+                seq_num = 0
+                cur_subs: list[str] = []
+                cur_figs: list[etree._Element] = []
+
+                def _flush_subs_and_figs():
+                    nonlocal cur_subs, cur_figs
+                    if cur_subs:
+                        new_nodes.append(_make_ul(cur_subs))
+                        cur_subs = []
+                    for fg in cur_figs:
+                        new_nodes.append(copy.deepcopy(fg))
+                    cur_figs = []
+
+                for kind, payload in tokens:
+                    if kind == "topic":
+                        _flush_subs_and_figs()
+                        seq_num += 1
+                        txt_t, _orig_num = payload  # type: ignore[misc]
+                        label = str(seq_num) if use_numbers else None
+                        new_nodes.append(_format_topic_p(txt_t, label))
+                    elif kind == "sub":
+                        cur_subs.append(payload)  # type: ignore[arg-type]
+                    elif kind == "fig":
+                        cur_figs.append(payload)  # type: ignore[arg-type]
+                _flush_subs_and_figs()
+
+                if new_nodes:
+                    insert_pos = list(container).index(run[0])
+                    for offset, n_el in enumerate(new_nodes):
+                        container.insert(insert_pos + offset, n_el)
+                    for old_el in run:
+                        container.remove(old_el)
+                    children = list(container)
+                    stats["topic_runs_normalized"] += 1
+                    i = insert_pos + len(new_nodes)
+                    continue
+
+            i = run_end
+
+    return stats
 
 
 def rejoin_ellipsis_splits(body) -> int:
@@ -1679,7 +2136,17 @@ def polish_epub(
                 summary["double_bullets_cleaned"] += clean_double_list_bullets(body)
                 summary["symbol_garbage_removed"] += strip_symbol_font_garbage(body)
                 summary["symbol_garbage_removed"] += clean_ocr_quote_gibberish(body)
+                summary["symbol_garbage_removed"] += clean_ocr_stutter_doubles(body)
+                summary["dropcaps_healed"] += heal_split_dropcap_spaces(body)
+                summary["split_paragraphs_merged"] += merge_split_headings(body)
                 summary["split_paragraphs_merged"] += rejoin_ellipsis_splits(body)
+                lst_stats = heal_ocr_list_structures(body)
+                summary["lists_split"] += (
+                    lst_stats["li_merged"]
+                    + lst_stats["p_list_merged"]
+                    + lst_stats["single_lists_unwrapped"]
+                    + lst_stats["topic_runs_normalized"]
+                )
                 summary["icon_legend_unstacked"] += unstack_icon_legend_strips(zin, name, body, extra_files)
                 summary["small_icons_styled"] += tag_small_icon_figures(zin, name, body)
 

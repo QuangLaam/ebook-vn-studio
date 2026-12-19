@@ -25,7 +25,13 @@ from kit.pdf_to_epub_auto import (
     choose_conversion_route,
     detect_book_language,
 )
-from kit.polish_typography import clean_ocr_quote_gibberish, rejoin_ellipsis_splits
+from kit.heal_images import optimize_image_for_eink
+from kit.polish_typography import (
+    clean_ocr_quote_gibberish,
+    clean_ocr_stutter_doubles,
+    heal_ocr_list_structures,
+    rejoin_ellipsis_splits,
+)
 
 
 def _make_synthetic_epub(path: str, chapters: list[list[str]]) -> None:
@@ -205,6 +211,157 @@ def run_tests() -> dict:
         ),
         "fixes_ocr": fixes_ocr,
         "merged_ellipsis": merged_el,
+    }
+
+    # 7. OCR doubled-initial consonant stutter repair + Cyrillic lookalike + apostrophe + dropcap-space + split headings
+    from kit.polish_typography import heal_split_dropcap_spaces, merge_split_headings
+
+    body4 = etree.Element(f"{{{ns}}}body")
+    p4 = etree.SubElement(body4, f"{{{ns}}}p")
+    p4.text = (
+        "B ạn khi đĐặt câu hỏi và Đđặt mục tiêu, Lloyd không bị ảnh hưởng nhưng tTại sao? "
+        "QQuyển sách ghi 43-2015/CХBІPН/22-283/THТРНСМ, bất chấp ‚ vì l' i ích và l'a chọn d' a theo s' ưu tiên."
+    )
+    sec_a = etree.SubElement(body4, f"{{{ns}}}section")
+    etree.SubElement(sec_a, f"{{{ns}}}h2").text = "Một số câu hỏi cần đặt ra"
+    sec_b = etree.SubElement(body4, f"{{{ns}}}section")
+    etree.SubElement(sec_b, f"{{{ns}}}h2").text = "về một cuốn sách:"
+    stutter_fixes = clean_ocr_stutter_doubles(body4)
+    apos_fixes = clean_ocr_quote_gibberish(body4)
+    dc_fixes = heal_split_dropcap_spaces(body4)
+    hd_fixes = merge_split_headings(body4)
+    txt4 = "".join(p4.itertext())
+    h2s4 = ["".join(h.itertext()) for h in body4.findall(f".//{{{ns}}}h2")]
+    results["test_7_ocr_stutter_doubles_repair"] = {
+        "ok": (
+            stutter_fixes >= 6
+            and apos_fixes >= 4
+            and dc_fixes == 1
+            and hd_fixes == 1
+            and "đĐặt" not in txt4
+            and "Đđặt" not in txt4
+            and "QQuyển" not in txt4
+            and "Bạn khi đặt câu hỏi và Đặt mục tiêu" in txt4
+            and "Lloyd" in txt4
+            and "nhưng tại sao" in txt4
+            and "Quyển sách ghi 43-2015/CXBIPH/22-283/THTPHCM" in txt4
+            and "bất chấp ," in txt4
+            and "lợi ích và lựa chọn dựa theo sự ưu tiên" in txt4
+            and h2s4 == ["Một số câu hỏi cần đặt ra về một cuốn sách:"]
+        ),
+        "stutter_fixes": stutter_fixes,
+        "apos_fixes": apos_fixes,
+        "dc_fixes": dc_fixes,
+        "hd_fixes": hd_fixes,
+    }
+
+    # 8. OCR broken list structure healing (topic+subquestions + lowercase continuation + CIP single-item unwrap)
+    body5 = etree.Element(f"{{{ns}}}body")
+    sec5 = etree.SubElement(body5, f"{{{ns}}}section")
+    ol_cip = etree.SubElement(sec5, f"{{{ns}}}ol")
+    li_cip = etree.SubElement(ol_cip, f"{{{ns}}}li")
+    li_cip.text = "Bản chất luận (Triết học). I. Elder, Linda, 1962-. II. Nhan đề. ISBN 978-604-583088-8."
+    h5 = etree.SubElement(sec5, f"{{{ns}}}h2")
+    h5.text = "Đặt Câu hỏi về Cấu trúc Tư duy"
+    ol_1 = etree.SubElement(sec5, f"{{{ns}}}ol")
+    etree.SubElement(ol_1, f"{{{ns}}}li").text = (
+        "Đặt Câu hỏi về các Mục tiêu và Mục đích: Mọi tư tưởng đều phản ánh một mục đích hay một nghị trình nào đó. "
+        "Những câu hỏi tập trung vào mục đích trong tư duy gồm:"
+    )
+    ul_1 = etree.SubElement(sec5, f"{{{ns}}}ul")
+    etree.SubElement(ul_1, f"{{{ns}}}li").text = "Chúng ta đang cố gắng hoàn thành điều gì?"
+    etree.SubElement(ul_1, f"{{{ns}}}li").text = "Câu hỏi này có phải là tốt nhất để"
+    etree.SubElement(ul_1, f"{{{ns}}}li").text = "cần đặt ra?"
+    p_2 = etree.SubElement(sec5, f"{{{ns}}}p")
+    p_2.text = (
+        "2. Đặt Câu hỏi về Các câu hỏi. Mọi tư tưởng đều phản ánh một câu hỏi. "
+        "Những câu hỏi tập trung vào các câu hỏi trong tư duy gồm:"
+    )
+    fig_2 = etree.SubElement(sec5, f"{{{ns}}}figure")
+    etree.SubElement(fig_2, f"{{{ns}}}img", src="../media/file5.png")
+    ul_2 = etree.SubElement(sec5, f"{{{ns}}}ul")
+    etree.SubElement(ul_2, f"{{{ns}}}li").text = "Bạn có thể giải thích được không?"
+    etree.SubElement(ul_2, f"{{{ns}}}li").text = (
+        "Đặt Câu hỏi về Thông tin, Dữ kiện và Kinh nghiệm. Mọi tư tưởng đều cần thông tin "
+        "và đòi hỏi phải đưa ra những suy luận, rút ra kết luận, tạo"
+    )
+    p_cont = etree.SubElement(sec5, f"{{{ns}}}p")
+    p_cont.text = "ra ý nghĩa. Những câu hỏi tập trung vào thông tin trong tư duy gồm:"
+    ul_3 = etree.SubElement(sec5, f"{{{ns}}}ul")
+    etree.SubElement(ul_3, f"{{{ns}}}li").text = "Bạn dựa trên thông tin gì?"
+    ol_4 = etree.SubElement(sec5, f"{{{ns}}}ol")
+    etree.SubElement(ol_4, f"{{{ns}}}li").text = (
+        "Đặt Câu hỏi về các Hàm ý và Hệ luận. Mọi tư tưởng đều có hàm ý và hệ quả. "
+        "Những câu hỏi tập trung vào hàm ý trong tư duy gồm:"
+    )
+    etree.SubElement(ol_4, f"{{{ns}}}li").text = "Nếu làm vậy, kết quả sẽ ra sao?"
+
+    lst_stats = heal_ocr_list_structures(body5)
+    topics = sec5.findall(f"{{{ns}}}p[@class='list-topic']")
+    uls_after = sec5.findall(f"{{{ns}}}ul")
+    ols_after = sec5.findall(f"{{{ns}}}ol")
+    results["test_8_ocr_list_structure_healing"] = {
+        "ok": (
+            lst_stats["single_lists_unwrapped"] == 1
+            and lst_stats["li_merged"] == 1
+            and lst_stats["p_list_merged"] == 1
+            and len(topics) == 4
+            and len(ols_after) == 0
+            and len(uls_after) == 4
+            and "".join(topics[0].itertext()).startswith("1. Đặt Câu hỏi về các Mục tiêu")
+            and "".join(topics[1].itertext()).startswith("2. Đặt Câu hỏi về Các câu hỏi")
+            and "".join(topics[2].itertext()).startswith("3. Đặt Câu hỏi về Thông tin")
+            and "".join(topics[3].itertext()).startswith("4. Đặt Câu hỏi về các Hàm ý")
+            and "đặt ra?" in "".join(uls_after[0].itertext())
+            and "ra ý nghĩa." in "".join(topics[2].itertext())
+            and len(sec5.findall(f"{{{ns}}}figure")) == 1
+        ),
+        "stats": lst_stats,
+        "topic_count": len(topics),
+        "ul_count": len(uls_after),
+        "ol_count": len(ols_after),
+    }
+
+    # 9. E-Ink image resizing & flat cyan-fill diagram contrast rescue (protecting small logo & cover)
+    import io
+    from PIL import Image, ImageDraw
+
+    diag = Image.new("RGB", (2400, 2400), (255, 255, 255))
+    dr = ImageDraw.Draw(diag)
+    dr.ellipse([200, 200, 2200, 2200], fill=(1, 173, 240))
+    dr.line([1200, 200, 1200, 2200], fill=(255, 255, 255), width=20)
+    dr.rectangle([550, 750, 950, 950], fill=(15, 15, 15))
+    dbuf = io.BytesIO()
+    diag.save(dbuf, format="PNG")
+    opt_diag, st_diag = optimize_image_for_eink(dbuf.getvalue(), "EPUB/media/file5.png")
+
+    logo = Image.new("RGB", (340, 340), (0, 160, 224))
+    dl = ImageDraw.Draw(logo)
+    dl.rectangle([90, 90, 250, 250], fill=(255, 255, 255))
+    lbuf = io.BytesIO()
+    logo.save(lbuf, format="PNG")
+    _opt_logo, st_logo = optimize_image_for_eink(lbuf.getvalue(), "EPUB/media/file1.png")
+
+    _opt_cov, st_cov = optimize_image_for_eink(dbuf.getvalue(), "EPUB/media/cover.png")
+    with Image.open(io.BytesIO(opt_diag)) as out_im:
+        out_w, out_h = out_im.size
+        sample_fill = out_im.convert("L").getpixel((1700 * out_w // 2400, 1200 * out_h // 2400))
+
+    results["test_9_eink_image_optimization"] = {
+        "ok": (
+            st_diag["resized"]
+            and st_diag["contrast_rescued"]
+            and max(out_w, out_h) == 1600
+            and sample_fill >= 235
+            and (not st_logo["resized"])
+            and (not st_logo["contrast_rescued"])
+            and (not st_cov["resized"])
+            and (not st_cov["contrast_rescued"])
+        ),
+        "diag": st_diag,
+        "sample_fill_luma": sample_fill,
+        "logo": st_logo,
+        "cover": st_cov,
     }
 
     passed = all(v.get("ok") for v in results.values())

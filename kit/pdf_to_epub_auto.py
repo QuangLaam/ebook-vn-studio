@@ -374,6 +374,13 @@ def convert_pdf_auto(
         "intake_verdict": intake.get("verdict"),
         "scanned_ratio": intake.get("scanned_ratio"),
         "conversion": conv_res,
+        "images_eink": pipe_res.get("images", {}).get("eink_optimized", {}),
+        "ocr_and_layout_repairs": {
+            "dropcaps_healed": pipe_res.get("typography", {}).get("dropcaps_healed", 0),
+            "split_headings_or_paras_merged": pipe_res.get("typography", {}).get("split_paragraphs_merged", 0),
+            "ocr_glitches_repaired": pipe_res.get("typography", {}).get("symbol_garbage_removed", 0),
+            "lists_normalized": pipe_res.get("typography", {}).get("lists_split", 0),
+        },
         "pipeline_passed": bool(pipe_res.get("passed")),
         "verification_status": pipe_res.get("verification_status"),
         "readability_sanity": sanity_res,
