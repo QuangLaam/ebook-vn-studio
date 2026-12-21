@@ -22,6 +22,8 @@ def get_string(element, remove_ns=False):
 
 
 def get_name(element):
+    if not isinstance(getattr(element, 'tag', None), str):
+        return ''
     return etree.QName(element).localname
 
 
@@ -339,10 +341,10 @@ class PageElement(Element):
         if name != 'a' and inner_content:
             a_children = [
                 c for c in self.element
-                if get_name(c) == 'a' and c.get('href')]
+                if isinstance(c.tag, str) and get_name(c) == 'a' and c.get('href')]
             other_children = [
                 c for c in self.element
-                if get_name(c) != 'a' and (
+                if isinstance(c.tag, str) and get_name(c) != 'a' and (
                     ''.join(c.itertext()).strip() != '' or
                     (c.tail and c.tail.strip()))]
             if len(a_children) == 1 and not other_children and \
@@ -740,11 +742,11 @@ class Extraction:
                 continue
             a_links = [
                 c for c in element
-                if get_name(c) == 'a' and c.get('href')]
+                if isinstance(c.tag, str) and get_name(c) == 'a' and c.get('href')]
             if len(a_links) >= 2 and not (
                     element.text and element.text.strip()) and not any(
                     c.tail and c.tail.strip() for c in element) and not any(
-                    get_name(c) not in ('a', 'br', 'span')
+                    isinstance(c.tag, str) and get_name(c) not in ('a', 'br', 'span')
                     for c in element):
                 for idx in range(len(a_links) - 1):
                     nxt = a_links[idx].getnext()

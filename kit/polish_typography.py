@@ -1291,7 +1291,7 @@ def clean_ocr_stutter_doubles(body) -> int:
             c1, c2, rest = m.group(1), m.group(2), m.group(3)
             if c1.lower() != c2.lower():
                 return m.group(0)
-            if c1 == "L" and c2 == "l" and rest.lower().startswith(("oyd", "an")):
+            if c1 == "L" and c2 == "l" and rest.lower().startswith(("oyd", "an", "ama", "ava", "ewe", "ora")):
                 return m.group(0)
             fixes += 1
             return c1 + rest

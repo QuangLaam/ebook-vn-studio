@@ -254,7 +254,7 @@ def run_epub_gate(
                             if tok_lo in ("mmm", "hmm", "zzz", "zzzz", "shhh", "brrr", "xxx"):
                                 continue
                             if tok_st[0].lower() == tok_st[1].lower() and not (
-                                tok_st[0] == "L" and tok_st[1] == "l" and tok_st[2:].lower().startswith(("oyd", "an"))
+                                tok_st[0] == "L" and tok_st[1] == "l" and tok_st[2:].lower().startswith(("oyd", "an", "ama", "ava", "ewe", "ora"))
                             ):
                                 ocr_stutter_words += 1
                         non_conforming_tone_words += ling["non_conforming_tone_words"]
