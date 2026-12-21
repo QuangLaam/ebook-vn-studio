@@ -15,15 +15,16 @@ Tài liệu chuẩn hóa lộ trình rèn phản xạ dùng chung **1 lưỡi da
 - **Cấp 1 — Làm quen lưỡi dao (Có từ nối lộ thiên):**
   - *Đặc điểm đề:* Đoạn ~200 chữ có đủ biển báo ở đầu câu (*Tuy nhiên, Khi, Chẳng hạn, Hệ quả là, Ngược lại*).
   - *Mục tiêu:* Mạnh tay cắt bỏ hẳn 1–2 câu mở bài đứng trước chữ *Tuy nhiên* (**Nền**) và nhảy cóc qua câu ví dụ sau chữ *Chẳng hạn* (**Lá**).
-- **Cấp 2 — Bẫy biển báo giả & Cắt lẹm từ nối:**
-  - *Đặc điểm đề:* Đoạn ~240 chữ cài ví dụ mở đầu bằng *"Nếu bạn đưa một..."*, *"Tương tự..."* (dễ nhầm là Nhánh điều kiện) và câu giới hạn mở bằng *"Dĩ nhiên..."* (dễ cắt nhầm tưởng là câu xã giao).
-  - *Mục tiêu:* Phân biệt **Lá đội lốt điều kiện** với **Nhánh điều kiện biên thật**; nếu người tập tự rút gọn câu, kiểm tra sát 3 vùng cấm cắt lẹm (*từ phủ định/giới hạn*, *điều kiện kích hoạt*, *động từ/từ nối nhân quả như "tạo ra, vì, nhưng"*).
-- **Cấp 3 — Đọc không biển báo (Xóa sạch từ nối đầu câu):**
-  - *Đặc điểm đề:* Đoạn ~250 chữ xóa sạch *Tuy nhiên, Ngược lại, Chẳng hạn, Ví dụ* ở đầu câu; cài sẵn 2 câu Nhánh nguyên nhân song song đứng cạnh nhau.
-  - *Mục tiêu:* Rèn 3 radar ngầm:
+- **Cấp 2 — Chặt câu dài tiếng Việt, Bẫy biển báo giả & Cắt lẹm từ nối:**
+  - *Đặc điểm đề:* Đoạn ~240 chữ tiếng Việt có câu dài 40–50 chữ mở đầu bằng cụm bối cảnh (*"Trong bối cảnh..."*, *"Trong thời đại..."*) và chêm mệnh đề giải thích giữa `— ... —` hoặc `, vốn ...,`; đồng thời cài ví dụ mở đầu bằng *"Nếu bạn đưa một..."*, *"Tương tự..."* (dễ nhầm là Nhánh điều kiện) và câu giới hạn mở bằng *"Dĩ nhiên..."* (dễ cắt nhầm tưởng là câu xã giao).
+  - *Mục tiêu:* Gạt dứt khoát cụm bối cảnh đầu câu và nhảy qua phần chêm để nối thẳng trục `Chủ thể → Hành động → Kết quả`; phân biệt **Lá đội lốt điều kiện** với **Nhánh điều kiện biên thật**; kiểm tra sát 3 vùng cấm cắt lẹm (*từ phủ định/giới hạn*, *điều kiện kích hoạt*, *động từ/từ nối nhân quả như "tạo ra, vì, nhưng"*).
+- **Cấp 3 — Đọc không biển báo & Giải mã từ gom ý trỏ ngược (Xóa sạch từ nối đầu câu):**
+  - *Đặc điểm đề:* Đoạn ~250 chữ xóa sạch *Tuy nhiên, Ngược lại, Không chỉ vậy, Mặt khác, Chẳng hạn, Ví dụ* ở đầu câu; cài sẵn 2 câu Nhánh nguyên nhân/hệ quả song song đứng cạnh nhau và 1 câu mở đầu bằng từ gom ý trỏ ngược (*"Nghịch lý này..."*, *"Vòng xoáy đó..."*).
+  - *Mục tiêu:* Rèn 4 radar ngầm:
     1. *Bước tụt độ cụ thể* (từ khái niệm chung tụt xuống đồ vật/bối cảnh đời thường → **Lá ẩn**, cắt ngay).
     2. *Cặp đối lập ẩn giữa câu* (*thay vì, chứ không phải, chỉ thực sự khi* → nơi ẩn của **Gốc**).
-    3. *Hai câu trừu tượng liên tiếp mang 2 nhân quả khác nhau* (ví dụ tâm lý xã hội vs. chi phí năng lượng → **2 Nhánh song song**, cấm cắt nhầm).
+    3. *Hai câu trừu tượng liên tiếp mang 2 nhân quả khác nhau* (ví dụ quá tải khách hàng vs. phình to vận hành → **2 Nhánh song song**, cấm cắt nhầm).
+    4. *Từ gom ý trỏ ngược xuyên câu* (chỉ gọn các số câu mà *"Nghịch lý này"* / *"Vòng xoáy đó"* gom lại để câu Gốc/Giải pháp không bị rỗng nghĩa).
 - **Cấp 4 — Câu phức tiếng Anh & Nối trục nhiều câu:**
   - *Đặc điểm đề:* Đoạn hoặc câu học thuật/phi hư cấu tiếng Anh có mệnh đề chêm kẹp giữa `, which ...,` hoặc `— ... —` kèm 1 từ vựng nâng cao nằm giữa cặp ngữ cảnh đối lập.
   - *Mục tiêu:* Nhảy qua mệnh đề chêm không nhận nhầm từ sát động từ làm chủ ngữ; đoán nghĩa từ mới qua "hàng xóm" xung quanh mà không cần mở từ điển.

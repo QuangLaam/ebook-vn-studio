@@ -79,15 +79,18 @@ Phân loại trung thực các câu người dùng đã tô sáng (đối chiế
 | **Nhánh** *(Con — Cơ chế / Hệ quả / Giải pháp / Điều kiện biên)* | Giải thích *tại sao*, *hậu quả nếu làm sai*, *cách làm*, hoặc *giới hạn an toàn*. | Xóa đi Gốc có biến thành lời phán suông hoặc mất cách làm không? → **Có.** | **Giữ chuẩn phần lõi.** |
 | **Lá** *(Cháu — Ví dụ / Giai thoại)* | Chuyện kể, tên người, con số minh họa, đồ vật đời thường cho một Nhánh đã rõ. | Xóa đi vẫn hiểu trọn câu Nhánh phía trên chứ? → **Vẫn hiểu.** | **Đáng lẽ phải cắt** *(trừ 2 ngoại lệ: câu Nhánh quá trừu tượng cần mượn ví dụ để hiểu nghĩa, hoặc ví dụ chứa điều kiện biên/ngoại lệ thật)*. |
 
-### Bước 2.2: Rà 4 lỗi "Cắt lẹm hoặc Tự cực đoan hóa làm trật logic"
-Nếu người dùng tự tỉa gọn chữ hoặc bỏ sót câu trong đoạn gốc, kiểm tra ngay 4 vùng cấm:
-1. **Từ phủ định & giới hạn** (*không, hiếm khi, đôi khi, chỉ khi, ngoại trừ*) và **từ nối quan hệ nhân quả** (*tạo ra, vì, để, nhưng*) — cắt nhầm biến quan hệ nhân quả (`A tạo ra B`) thành đánh đồng (`A là B`) hoặc đảo ngược mục đích.
-2. **Điều kiện kích hoạt** (ví dụ *"sụp đổ **khi mệt mỏi**"*, *"chỉ hiệu quả **ở giai đoạn đầu**"*).
-3. **Bẫy tự tuyệt đối hóa mệnh đề cân bằng:** Khi sách viết *"phải cân bằng giữa A và B"* (hoặc *"đôi khi làm quá A sẽ hại B"*), người đọc tự tóm tắt rất dễ cắt bay vế cân bằng rồi tự chêm từ cực đoan (*"xóa bỏ hoàn toàn A, chỉ tập trung vào B"*). Phải bắt sửa ngay về đúng thế cân bằng gốc.
-4. **Hai câu Nhánh trừu tượng song song đứng cạnh nhau:** Nhắc người dùng **3 dấu hiệu ngầm khi sách không có từ nối đầu câu**:
+### Bước 2.2: Rà 6 lỗi "Dính nhiễu câu dài, Cắt lẹm hoặc Trật mạch xuyên câu"
+Nếu người dùng tự tỉa gọn chữ, tô thừa hoặc bỏ sót câu trong đoạn gốc, kiểm tra ngay 6 vùng cấm:
+1. **Dính cụm bối cảnh đầu câu hoặc lạc trong mệnh đề chêm (Cả tiếng Việt lẫn tiếng Anh):** Còn giữ/tô thừa các cụm rào đón mở nền (*"Trong bối cảnh..."*, *"Trong thời đại..."*) hoặc bị vướng vào mệnh đề giải thích kẹp giữa `— ... —`, `(...)`, `, vốn ...,` thay vì nhảy cóc qua phần chêm để nối thẳng trục `Chủ thể → Hành động chính → Kết quả`.
+2. **Từ phủ định & giới hạn** (*không, hiếm khi, đôi khi, chỉ khi, ngoại trừ*) và **từ nối quan hệ nhân quả** (*tạo ra, vì, để, nhưng*) — cắt nhầm biến quan hệ nhân quả (`A tạo ra B`) thành đánh đồng (`A là B`) hoặc đảo ngược mục đích.
+3. **Điều kiện kích hoạt** (ví dụ *"sụp đổ **khi mệt mỏi**"*, *"chỉ hiệu quả **ở giai đoạn đầu**"*).
+4. **Bẫy tự tuyệt đối hóa mệnh đề cân bằng:** Khi sách viết *"phải cân bằng giữa A và B"* (hoặc *"đôi khi làm quá A sẽ hại B"*), người đọc tự tóm tắt rất dễ cắt bay vế cân bằng rồi tự chêm từ cực đoan (*"xóa bỏ hoàn toàn A, chỉ tập trung vào B"*). Phải bắt sửa ngay về đúng thế cân bằng gốc.
+5. **Hai câu Nhánh trừu tượng song song đứng cạnh nhau:** Nhắc người dùng **4 dấu hiệu ngầm xuyên câu & khi sách không có từ nối đầu câu**:
    - *Bước tụt độ cụ thể* (từ khái niệm chung tụt xuống đồ vật/câu chuyện đời thường → 90% là **Lá ẩn**, cắt ngay).
    - *Cặp đối lập ẩn giữa câu* (*thay vì, chứ không phải, chỉ thực sự khi* → nơi ẩn của **Gốc**).
-   - *Hai câu cùng tầng khái niệm nhưng mang 2 nhân quả khác nhau* (ví dụ 1 câu nói nguyên nhân tâm lý xã hội, 1 câu nói chi phí năng lượng tư duy → là **2 Nhánh song song**, cấm cắt nhầm!).
+   - *Hai câu cùng tầng khái niệm nhưng mang 2 nhân quả khác nhau* (ví dụ 1 câu nói quá tải nhận thức khách hàng, 1 câu nói phình to vận hành nội bộ → là **2 Nhánh song song**, cấm cắt nhầm!).
+   - *Từ gom ý trỏ ngược đầu câu* (*"Nghịch lý này"*, *"Vòng xoáy đó"*, *"Hệ lụy trên"*, *"Sự nhầm lẫn ấy"*).
+6. **Chưa giải mã từ gom ý trỏ ngược (Làm rỗng nghĩa câu Gốc):** Khi người dùng tô sáng câu Gốc/Giải pháp mở đầu bằng *"Nghịch lý này..."*, *"Vòng xoáy đó..."* nhưng lại cắt bay nhánh nguyên nhân đứng trước nó, bắt họ chỉ rõ 1 dòng xem cụm trỏ ngược đó đang gom chính xác những câu/mâu thuẫn nào phía trước.
 
 Ghi ngắn gọn lỗi mắt hay vấp nhất của buổi hôm đó vào mục `Sổ điểm mù tô sáng cá nhân` trong `<repo_root>/workspace/reading-journal/<book-slug>.md`.
 
@@ -121,7 +124,7 @@ Khi người dùng mở buổi đọc tiếp theo trên cùng cuốn sách:
 Khi người dùng muốn rèn phản xạ riêng (hoặc chia sẻ bài tập cho người mới làm quen), đọc chi tiết thang cấp độ và tiêu chí chấm bài tại [practice-drills.md](./references/practice-drills.md) rồi vận hành đúng 1 trong 2 phòng tập dưới đây:
 
 ### Phòng Tập A — Luyện Mắt Đọc Cắt Câu (4 Cấp Độ)
-- Ra từng đoạn phi hư cấu 200–260 chữ đánh số câu `(1)..(9)` theo 4 cấp: **Cấp 1** *(có từ nối lộ thiên)* → **Cấp 2** *(bẫy từ nối giả dạng "Nếu...", "Tương tự..." & rà cắt lẹm từ nối)* → **Cấp 3** *(xóa sạch từ nối đầu câu, săn Lá ẩn & 2 Nhánh song song)* → **Cấp 4** *(câu phức tiếng Anh có mệnh đề chêm & đoán từ qua ngữ cảnh)*.
+- Ra từng đoạn phi hư cấu 200–260 chữ đánh số câu `(1)..(9)` theo 4 cấp: **Cấp 1** *(có từ nối lộ thiên)* → **Cấp 2** *(chặt câu dài tiếng Việt có cụm mở bối cảnh & mệnh đề chêm `— ... —`, kèm bẫy từ nối giả dạng "Nếu...", "Tương tự..." & rà cắt lẹm từ nối)* → **Cấp 3** *(xóa sạch từ nối đầu câu, săn Lá ẩn, bắt 2 Nhánh song song & giải mã từ gom ý trỏ ngược "Nghịch lý này...", "Vòng xoáy đó...")* → **Cấp 4** *(câu phức tiếng Anh có mệnh đề chêm & đoán từ qua ngữ cảnh)*.
 - **Luật tốc độ:** Người dùng **chỉ gõ số câu** (`Giữ - Gốc / Giữ - Nhánh / Cắt - Nền / Cắt - Lá`), tuyệt đối không bắt gõ chép lại câu văn. Chấm bằng bảng đối chiếu từng câu và giải thích đúng bẫy vừa vấp.
 
 ### Phòng Tập B — Luyện Nén Câu Hỏi Gọn (3 Cấp Độ — Tách Riêng)
