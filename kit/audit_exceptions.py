@@ -76,6 +76,78 @@ AI_TELL_PATTERNS = [
 # Stiff non-fiction 3rd-person pronoun calque ("anh ta / cô ta / của anh ấy") tracked for book-wide style health
 GENERIC_PRONOUN_CALQUE_RE = re.compile(r"\b(?:anh\s+ta|cô\s+ta|của\s+anh\s+ấy|của\s+cô\s+ấy)\b", re.I)
 
+# Academic / human word-for-word translationese & broken OCR tokens common in downloaded Vietnamese ebooks
+ACADEMIC_STIFFNESS_PATTERNS = [
+    (re.compile(r"\bmột\s+cách\s+(?:có\s+)?[a-zà-ỹ]{2,}\b", re.I), "một cách ..."),
+    (re.compile(r"\b(?:được|bị)\s+[a-zà-ỹ]{2,}(?:\s+[a-zà-ỹ]{2,}){0,3}\s+bởi\b", re.I), "thể bị động ... bởi"),
+    (re.compile(r"\bxét\s+như\b", re.I), "xét như"),
+    (re.compile(r"\btrong\s+chừng\s+mực\b", re.I), "trong chừng mực"),
+    (re.compile(r"\bbên\s+trong\s+các\s+(?:bộ\s+môn|nghệ\s+thuật|lĩnh\s+vực)\b", re.I), "bên trong các bộ môn/lĩnh vực"),
+    (re.compile(r"\bđược\s+hướng\s+đạo\b", re.I), "được hướng đạo"),
+    (re.compile(r"\bcâu\s+hỏi\s+đi\s+trước\b", re.I), "câu hỏi đi trước (prior questions)"),
+    (re.compile(r"\bngười\s+tiêu\s+dùng\s+thông\s+tin\b", re.I), "người tiêu dùng thông tin"),
+    (re.compile(r"\bđường\s+hướng\s+tư\s+tưởng\b", re.I), "đường hướng tư tưởng"),
+    (re.compile(r"\b(?:của|trong|cho)\s+việc\s+[a-zà-ỹ]{2,}", re.I), "của/trong/cho việc ..."),
+    (re.compile(r"\b[A-ZÀ-Ỹ]\s*/\s*[a-zà-ỹ]{2,}\b|\b(?:đư'|b')\s*[a-zà-ỹ]*", re.I), "lỗi rớt ký tự OCR"),
+]
+
+
+# Opaque word-for-word academic/cross-disciplinary calques that obscure meaning in Vietnamese
+OPAQUE_CALQUE_PATTERNS = [
+    (re.compile(r"\b(?:suy\s+luận|tư\s+duy)\s+bên\b", re.I), "suy luận/tư duy bên (lateral -> đa chiều)"),
+    (re.compile(r"\btính\s+phản\s+giòn\b|\bphản\s+mong\s+manh\b", re.I), "tính phản giòn / phản mong manh (antifragile -> sức bật nghịch cảnh / vững mạnh qua biến động)"),
+    (re.compile(r"\btính\s+phi\s+tuyến\b", re.I), "tính phi tuyến (nonlinearity -> biến động không theo đường thẳng)"),
+    (re.compile(r"\b(?:vị\s+)?thống\s+đốc\s+đạo\s+đức\b", re.I), "thống đốc đạo đức (moral governor -> chốt hãm đạo đức)"),
+    (re.compile(r"\bva\s+chạm\s+sản\s+sinh\b", re.I), "va chạm sản sinh (productive collision -> va chạm tạo đột phá)"),
+    (re.compile(r"\brủi\s+ro\s+bất\s+đối\s+xứng\b(?!\s*\()", re.I), "rủi ro bất đối xứng chưa giải nghĩa (asymmetric risk -> rủi ro lệch cán cân)"),
+    (re.compile(r"\blập\s+luận\s+cá\s+trích\s+đỏ\b|\bmùi\s+cá\s+trích\s+đỏ\b", re.I), "cá trích đỏ calque (red herring -> chiêu đánh lạc hướng)"),
+    (re.compile(r"\bđánh\s+lạc\s+hướng\s+bằng\s+cách\s+đặt\s+câu\s+hỏi\b|\b(?:cầu|nài)\s+xin\s+câu\s+hỏi\b", re.I), "begging the question calque (-> ngụy biện giả định trước điều cần chứng minh)"),
+    (re.compile(r"\bluật\s+sư\s+của\s+quỷ\b(?!\s*[—–(-])", re.I), "luật sư của quỷ chưa giải nghĩa (devil's advocate -> người đóng vai phản biện)"),
+    (re.compile(r"\bngười\s+biện\s+hộ\s+cho\s+(?:ác\s+)?quỷ\b", re.I), "người biện hộ cho ác quỷ (devil's advocate -> người đóng vai phản biện)"),
+    (re.compile(r"\bsự\s+biến\s+thái\s+đối\s+kháng\b|\bbiến\s+thái\s+\d+\b", re.I), "biến thái calque (metamorphosis -> hóa thân)"),
+    (re.compile(r"\bphản\s+mỏng\s+manh\b", re.I), "phản mỏng manh (antifragile -> sức bật nghịch cảnh / bật dậy từ khủng hoảng)"),
+    (re.compile(r"\bbóng\s+ma\s+của\s+quá\s+khứ\s+tương\s+lai\b", re.I), "bóng ma của quá khứ tương lai (ghosts of future past -> lời nhắc từ hai phiên bản tương lai)"),
+    (re.compile(r"\bvượt\s+lên\s+trên\s+và\s+xa\s+hơn\b", re.I), "vượt lên trên và xa hơn (above and beyond -> vượt xa mong đợi)"),
+    (re.compile(r"\bđồng\s+đô\s+và\s+lẽ\s+phải\b", re.I), "đồng đô và lẽ phải (dollars and sense -> tiền bạc và sự tỉnh táo)"),
+    (re.compile(r"\bcon\s+voi\s+trị\s+giá\b", re.I), "con voi trị giá... (elephant in the room -> vấn đề khổng lồ ai cũng thấy mà hay né tránh)"),
+    (re.compile(r"\bmù\s+quáng\s+vì\s+sự\s+hài\s+lòng\b", re.I), "mù quáng vì sự hài lòng (blinded by delight -> mù quáng vì cơn sốt làm khách trầm trồ)"),
+]
+
+
+def _count_mid_title_case(text: str) -> int:
+    """Count English-style Mid-Sentence Title Case words while sparing Vietnamese proper names."""
+    if not text or text.isupper():
+        return 0
+    tokens = text.split()
+    hits = 0
+    for i in range(1, len(tokens)):
+        prev = tokens[i - 1]
+        cur = tokens[i].strip("“”\"'(),.;:!?[]")
+        if not cur or len(cur) < 2 or not cur[0].isupper() or not any(ch.islower() for ch in cur[1:]):
+            continue
+        if prev[-1] in '.!?:;"\u201c\u201d\u2018\u2019(\u2014\u2013-':
+            continue
+        prev_clean = prev.strip("“”\"'(),.;:!?[]")
+        if not prev_clean:
+            continue
+        if prev_clean.islower() or (i == 1 and prev_clean[0].isupper() and prev_clean[1:].islower()):
+            hits += 1
+    return hits
+
+
+def _count_long_dense_sentences(prose_text: str) -> int:
+    """Count sentences with >= 35 words or >= 25 words with >= 3 commas/semicolons."""
+    count = 0
+    for s in re.split(r"[.!?…]+", prose_text):
+        s = s.strip()
+        if not s:
+            continue
+        words = len(s.split())
+        punct = s.count(",") + s.count(";")
+        if words >= 35 or (words >= 25 and punct >= 3):
+            count += 1
+    return count
+
 
 def _count_uniform_cadence_runs(prose_text: str) -> int:
     """Count robotic runs of >=4 consecutive sentences with nearly identical word counts."""
@@ -137,6 +209,12 @@ COMPETING_TERM_GROUPS = {
     "red_herring": ("ngụy biện đánh lạc hướng", "cá trích đỏ"),
     "begging_the_question": ("giả định điều cần chứng minh", "cầu xin câu hỏi", "đặt câu hỏi vòng vo"),
     "sunk_cost": ("chi phí chìm", "chi phí đã mất"),
+    "critical_adjective": ("tư duy phản biện", "có phê phán", "óc phê phán"),
+    "logic_spelling": ("logic", "lô gic"),
+    "antifragility": ("phản giòn", "phản mong manh", "chống mong manh", "vững mạnh qua biến động"),
+    "diagonal_thinking": ("tư duy chéo", "tư duy đường chéo"),
+    "lateral_reasoning": ("suy luận bên", "tư duy bên", "suy luận đa chiều", "tư duy đa chiều"),
+    "nonlinearity": ("tính phi tuyến", "phi tuyến tính", "không theo đường thẳng"),
 }
 
 # Ignore benign parentheticals like (see Chapter 3), (Figure 2.1), (p. 12), (e.g. ...)
@@ -182,8 +260,6 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
                 if code_flag:
                     code_paras_skipped += 1
                 prose_txt = "" if code_flag else extract_prose_without_code(p)
-                if prose_txt:
-                    prose_parts.append(prose_txt)
                 paras.append({
                     "text": txt,
                     "prose_text": prose_txt,
@@ -191,7 +267,32 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
                     "is_code": code_flag,
                     "is_biblio": is_bibliography_or_citation(prose_txt),
                 })
+            # Collect prose across leaf p, li, blockquote, and h1-h6 (excluding code & <nav>)
+            # so bullet-heavy guides are measured accurately in style_health.
+            _style_tags = {"p", "li", "blockquote", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"}
+            heading_texts = []
             body = root.find(f".//{{{XHTML_NS}}}body")
+            if body is not None:
+                for el in body.iter():
+                    if not isinstance(el.tag, str):
+                        continue
+                    el_tag = localname(el).lower()
+                    if el_tag not in _style_tags:
+                        continue
+                    if el_tag in ("blockquote", "li", "td", "th") and any(
+                        isinstance(ch.tag, str) and localname(ch).lower() in _style_tags
+                        for ch in el.iterdescendants()
+                    ):
+                        continue
+                    if any(isinstance(anc.tag, str) and localname(anc).lower() == "nav" for anc in el.iterancestors()):
+                        continue
+                    if is_code_element(el):
+                        continue
+                    p_txt = extract_prose_without_code(el)
+                    if p_txt:
+                        prose_parts.append(p_txt)
+                        if el_tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                            heading_texts.append(p_txt)
             full_text = " ".join("".join(body.itertext()).split()) if body is not None else " ".join(x["text"] for x in paras)
             prose_text = " ".join(prose_parts) if prose_parts else full_text
             stem = os.path.splitext(posixpath.basename(path))[0].lower()
@@ -199,6 +300,7 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
                 "file": path,
                 "stem": stem,
                 "paras": paras,
+                "headings": heading_texts,
                 "text": full_text,
                 "prose_text": prose_text,
                 "chars": len(full_text),
@@ -262,6 +364,10 @@ def audit_epub_exceptions(
     style_pronoun_chapters = 0
     style_trans_total = 0
     style_ai_total = 0
+    style_academic_total = 0
+    style_long_dense_total = 0
+    style_opaque_total = 0
+    style_heading_tc_total = 0
     style_hotspots: list[dict] = []
 
     for idx, ch in enumerate(vi_chapters):
@@ -349,16 +455,88 @@ def audit_epub_exceptions(
                     "details": {"count": len(biblio_en), "samples": biblio_en[:3]},
                 })
 
+            en_headings = []
+            _is_splash_title_page = (len(ch.get("paras") or []) == 0 and len(ch.get("headings") or []) == 1)
+            for h_idx, h_txt in enumerate(() if _is_splash_title_page else (ch.get("headings") or [])):
+                if not h_txt or VI_DIACRITIC_RE.search(h_txt):
+                    continue
+                if is_bibliography_or_citation(h_txt):
+                    continue
+                if re.match(r"^(?:chapter|part|section|appendix|figure|table)\s+(?:\d+|[IVXLCDM]+)\b[\s:.-]*$", h_txt.strip(), re.I):
+                    continue
+                no_urls = re.sub(r"https?://\S+|\S+@\S+", "", h_txt)
+                cleaned_h = keep_en_re.sub(" ", no_urls) if keep_en_re else no_urls
+                h_words = re.findall(r"\b[A-Za-z]{4,}\b", cleaned_h)
+                has_lower_or_func = (
+                    any(w[0].islower() for w in cleaned_h.split() if w.isalpha())
+                    or bool(re.search(r"\b(?:the|of|and|with|into|from|when|what|how|why|pleading|herrings?|thinking|arguments?)\b|\b[a-z]{3,}ing\b", cleaned_h, re.I))
+                )
+                if len(h_words) >= 2 and has_lower_or_func:
+                    en_headings.append({"heading_index": h_idx, "en_words": len(h_words), "preview": _preview(h_txt)})
+            if en_headings:
+                flagged_files.add(fname)
+                exceptions.append({
+                    "severity": "P0_CRITICAL",
+                    "code": "untranslated_english_heading",
+                    "file": fname,
+                    "details": {"count": len(en_headings), "samples": en_headings[:4]},
+                })
+
         # 4. Translationese density hotspot per chapter (prose only)
         words_vi = len(re.findall(r"\b[^\W\d_]+\b", prose_text))
         ch_calque_hits = 0
         ch_ai_hits = 0
         ch_pronoun_hits = 0
+        ch_acad_hits = 0
+        ch_long_dense = 0
+        ch_opaque_hits = 0
+        ch_heading_tc_hits = 0
         if not is_meta_file:
             ch_pronoun_hits = len(GENERIC_PRONOUN_CALQUE_RE.findall(prose_text))
             if ch_pronoun_hits:
                 style_pronoun_total += ch_pronoun_hits
                 style_pronoun_chapters += 1
+            for pat, _label in ACADEMIC_STIFFNESS_PATTERNS:
+                ch_acad_hits += len(pat.findall(prose_text))
+            style_academic_total += ch_acad_hits
+            ch_long_dense = _count_long_dense_sentences(prose_text)
+            style_long_dense_total += ch_long_dense
+            opaque_breakdown: Counter[str] = Counter()
+            for pat, label in OPAQUE_CALQUE_PATTERNS:
+                cnt = len(pat.findall(prose_text))
+                if cnt:
+                    ch_opaque_hits += cnt
+                    opaque_breakdown[label] += cnt
+            style_opaque_total += ch_opaque_hits
+            if ch_opaque_hits > 0:
+                flagged_files.add(fname)
+                exceptions.append({
+                    "severity": "P2_POLISH",
+                    "code": "opaque_academic_calque",
+                    "file": fname,
+                    "details": {
+                        "hits": ch_opaque_hits,
+                        "top_markers": dict(opaque_breakdown.most_common(6)),
+                    },
+                })
+            tc_heading_samples = []
+            for h_txt in ch.get("headings") or []:
+                if _count_mid_title_case(h_txt) >= 2:
+                    ch_heading_tc_hits += 1
+                    if len(tc_heading_samples) < 3:
+                        tc_heading_samples.append(_preview(h_txt, 55))
+            style_heading_tc_total += ch_heading_tc_hits
+            if ch_heading_tc_hits > 0:
+                flagged_files.add(fname)
+                exceptions.append({
+                    "severity": "P2_POLISH",
+                    "code": "heading_english_title_case",
+                    "file": fname,
+                    "details": {
+                        "count": ch_heading_tc_hits,
+                        "samples": tc_heading_samples,
+                    },
+                })
         if words_vi >= 250 and not is_meta_file:
             calque_total = 0
             calque_breakdown: Counter[str] = Counter()
@@ -438,13 +616,17 @@ def audit_epub_exceptions(
                     },
                 })
 
-        if not is_meta_file and (ch_pronoun_hits + ch_calque_hits + ch_ai_hits) >= 4:
+        if not is_meta_file and (ch_pronoun_hits + ch_calque_hits + ch_ai_hits + ch_acad_hits + ch_opaque_hits) >= 4:
             style_hotspots.append({
                 "file": fname,
                 "pronoun_calques": ch_pronoun_hits,
                 "translationese": ch_calque_hits,
                 "ai_tells": ch_ai_hits,
-                "total": ch_pronoun_hits + ch_calque_hits + ch_ai_hits,
+                "academic_stiffness": ch_acad_hits,
+                "opaque_calques": ch_opaque_hits,
+                "heading_title_case": ch_heading_tc_hits,
+                "long_dense_sentences": ch_long_dense,
+                "total": ch_pronoun_hits + ch_calque_hits + ch_ai_hits + ch_acad_hits + ch_opaque_hits,
             })
 
         # 5. Track competing domain term variants across the book
@@ -563,6 +745,10 @@ def audit_epub_exceptions(
                 "chapters_with_pronoun_calques": style_pronoun_chapters,
                 "translationese_hits": style_trans_total,
                 "ai_tell_hits": style_ai_total,
+                "academic_stiffness_hits": style_academic_total,
+                "opaque_calque_hits": style_opaque_total,
+                "heading_title_case_hits": style_heading_tc_total,
+                "long_dense_sentences": style_long_dense_total,
                 "top_hotspot_chapters": sorted(style_hotspots, key=lambda x: -x["total"])[:5],
             },
         },

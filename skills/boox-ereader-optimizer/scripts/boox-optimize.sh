@@ -487,6 +487,12 @@ run_push_book() {
     esac
   done
 
+  # Chuẩn hóa tên đích sang Unicode NFC (tránh tạo file trùng NFD/NFC giữa macOS và Android)
+  local nfc_dest_name nfd_dest_name
+  nfc_dest_name="$(python3 -c 'import sys, unicodedata; print(unicodedata.normalize("NFC", sys.argv[1]))' "$dest_name")"
+  nfd_dest_name="$(python3 -c 'import sys, unicodedata; print(unicodedata.normalize("NFD", sys.argv[1]))' "$dest_name")"
+  dest_name="$nfc_dest_name"
+
   local local_md5
   if command -v md5 >/dev/null 2>&1; then
     local_md5="$(md5 -q "$local_file")"
@@ -509,14 +515,19 @@ run_push_book() {
 
   local ext="${dest_name##*.}"
   local stem="${dest_name%.*}"
-  # KOReader cr3cache uses sanitized first chars + .ext.<hash>.cr3; require >= 6 chars to avoid broad globs
+  # KOReader cr3cache uses sanitized ASCII prefix + .ext.<hash>.cr3; match first 8 chars (>= 6) to clear stale Vietnamese caches too
   local cr3_prefix
-  cr3_prefix="$(printf '%s' "$stem" | sed -E 's/[^A-Za-z0-9._-]+/_/g' | cut -c1-12)"
+  cr3_prefix="$(python3 -c 'import re, sys, unicodedata; s = unicodedata.normalize("NFC", sys.argv[1]); s = re.sub(r"[^A-Za-z0-9._-]+", "_", s); print(s[:8])' "$stem")"
 
   echo "=== Đang dừng KOReader & dọn đúng cr3cache cũ (giữ nguyên .sdr tiến độ & highlight) ==="
   adb shell "am force-stop org.koreader.launcher.fdroid 2>/dev/null || true; am force-stop org.koreader.launcher 2>/dev/null || true"
   if [[ "${#cr3_prefix}" -ge 6 ]]; then
     adb shell "find /sdcard/koreader/cache/cr3cache -maxdepth 1 -type f -name '${cr3_prefix}*.${ext}.*.cr3' -delete 2>/dev/null || true"
+  fi
+
+  # Dọn bản trùng dạng NFD nếu từng chép từ macOS trước đó
+  if [[ "$nfd_dest_name" != "$nfc_dest_name" ]]; then
+    adb shell "rm -f \"/sdcard/Books/${nfd_dest_name}\" 2>/dev/null || true"
   fi
 
   local remote_path="/sdcard/Books/${dest_name}"
@@ -539,13 +550,21 @@ run_push_book() {
 
 run_sync_books() {
   ensure_adb
-  if [[ $# -eq 0 ]]; then
-    echo "LỖI: Cần truyền ít nhất 1 file sách (.epub/.pdf). Ví dụ: ${SCRIPT_NAME} sync-books book1.epub book2.epub"
+  local force_arg=()
+  local books=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force) force_arg=(--force); shift ;;
+      *) books+=("$1"); shift ;;
+    esac
+  done
+  if [[ ${#books[@]} -eq 0 ]]; then
+    echo "LỖI: Cần truyền ít nhất 1 file sách (.epub/.pdf). Ví dụ: ${SCRIPT_NAME} sync-books [--force] book1.epub book2.epub"
     exit 1
   fi
   local f
-  for f in "$@"; do
-    run_push_book "$f" --no-rescan
+  for f in "${books[@]}"; do
+    run_push_book "$f" --no-rescan ${force_arg[@]+"${force_arg[@]}"}
   done
   run_rescan_library
 }

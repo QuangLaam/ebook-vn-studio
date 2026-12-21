@@ -3,7 +3,8 @@
 ## Kiến trúc An toàn 4 Bước (Distilled từ Book Translation 101)
 0. **Cổng Tiền Dịch — Glossary Gọn + Book Voice/Pronoun Card (`extract_glossary.py` + `book_profile.py`):** **Bắt buộc chạy trước khi dịch bất kỳ sách mới nào trong Calibre.**
    - `extract_glossary.py --domains auto` lọc các thuật ngữ lõi thực sự xuất hiện trong cuốn sách từ `kit/assets/domain_glossary_vi.txt` kết hợp 14 gói chuyên ngành trong `kit/assets/domain_packs_vi.json` (đồng bộ từ `design-os-vietnamese` qua `kit/sync_from_design_os_vi.py`; tiếng Việt sạch, không lặp ngoặc `(English)` hay dấu `/` cơ học), xếp **cụm dài trước — ngắn sau** và chặn chuỗi ngắn `< 6` ký tự an toàn với `str.replace()`.
-   - `book_profile.py --apply-calibre` quét cấu trúc toàn sách offline (thể loại, mật độ hội thoại, tỷ lệ ngôi xưng `I/you/he`, chỉ báo sách thực hành, gói chuyên ngành phát hiện) để sinh thẻ **`[BOOK CONTEXT]` 4 dòng** khóa giọng văn & xưng hô toàn cục cho các chunk 3.000 ký tự chạy song song, sau đó tiêm vào prompt DeepSeek mà vẫn giữ nguyên `api_keys`.
+   - `book_profile.py --apply-calibre` quét cấu trúc toàn sách offline (thể loại, mật độ hội thoại, tỷ lệ ngôi xưng `I/you/he`, chỉ báo sách thực hành, gói chuyên ngành phát hiện — tự nhận diện hồ sơ **`thinking_philosophy`** cho sách tư duy/logic/triết học) để sinh thẻ **`[BOOK CONTEXT]`** khóa giọng văn, xưng hô và **4 quy tắc chuyển hóa ngữ nghĩa ẩn văn hóa** toàn cục cho các chunk 3.000 ký tự chạy song song, sau đó tiêm vào prompt DeepSeek mà vẫn giữ nguyên `api_keys`.
+   - **4 quy tắc chuyển hóa ngữ nghĩa ẩn cho sách Tư duy, Triết học & Kinh doanh/CX (`cultural_allusions`):** (1) gắn nhãn giải thích 3–5 chữ ở lần xuất hiện đầu cho báo chí/định chế bản địa lạ (*Daily Mail*, *BBC*, *Monty Python*, *DMV — Sở Đăng ký Xe cơ giới Mỹ*, *IRS — Sở Thuế vụ Mỹ*); (2) lột cả hai tầng nghĩa với chơi chữ/châm biếm (như *Argument Clinic* — *tranh luận* lẫn *cãi cùn*, *dollars and sense* — *tiền bạc và sự tỉnh táo*); (3) đưa bản chất tiếng Việt rõ ràng đi kèm hình ảnh gốc trong ngoặc khi cần (như *chiêu đánh lạc hướng (tích “cá trích đỏ”)*, *ngụy biện xin ngoại lệ riêng*, *tư duy duy ý chí*, *elephant in the room*, *blinded by delight* khác với *hài lòng*), đồng thời **bảo toàn tuyệt đối thuật ngữ chuyên ngành chủ đích giữ tiếng Anh (`keep_en_technical`)** như *CES, NPS, CSAT, Low Effort, Touchpoint, Pillar*; (4) dịch tự nhiên các đoạn bẫy ngôn ngữ nhưng giữ cụm từ kích hoạt tiếng Anh ngắn trong ngoặc để người đọc vẫn hiểu mẹo logic; cả công cụ kiểm định lẫn hiệu đính đều **quét sâu vào ô bảng (`<td>`/`<th>` lá)** để bắt sót tiêu đề bảng, lỗi quét ảnh và thành ngữ nằm trong bảng bài tập.
    - `doctor_and_patch.py --check` xác nhận `glossary_enabled: true`, `glossary_entries > 0`, `has_book_context: true`, Prompt Rule 1 (tự do tách/gộp câu trong cùng đoạn `<p>`, chống văn mẫu "mùi AI" tiếng Việt & đại từ dịch sượng `anh ta/cô ta` trong phi hư cấu), Rule 6 (mở ngoặc tiếng Anh ở lần đầu / chơi chữ / ảnh), và Rule 7 (chuẩn dấu ngang & kiểu bỏ dấu truyền thống `hòa, hóa, khỏe, thủy, tùy, ngụy`).
 1. **Lớp Dịch (Calibre + DeepSeek API):** Calibre gửi cụm văn bản 3.000 ký tự qua DeepSeek (`deepseek-chat`, `temperature=0.4`, khóa đếm đoạn 1-1 `\n\n`, bám `[BOOK CONTEXT]` + Glossary sạch). Plugin đã được vá sẵn (`DP Alignment`, khóa `page_id`, tách đúng từng thẻ `<li>` trong `<ul>/<ol>`, giữ link Mục Lục `<a href>` & mỏ neo `id`, không rò màu xám `#888888`, không cắt mã `{{id_00000}}`, đồng nhất dấu thanh kiểu truyền thống & dọn dấu câu ngay khi ghi đoạn dịch).
 2. **Lớp Chế bản Design 101 & Đối Chiếu Offline (`kit/`):** **Bắt buộc chạy trước khi chép sách lên Boox / iPad.** Chạy hoàn toàn cục bộ qua Python tích hợp của Calibre (`/Applications/calibre.app/Contents/MacOS/calibre-debug`), không gọi mạng, tự quét bỏ mã độc `<script>`/`<iframe>`/tracker, khôi phục danh sách `<ul>/<ol>` bị gộp khi truyền `--source`, dàn trang theo 5 nguyên tắc Design 101 (`fiction` / `nonfiction`), đồng nhất dấu thanh (`--tone-style old|new|keep`), kiểm Mojibake & 134 ký tự Tiếng Việt trong font `.ttf`/`.otf` nhúng, và đối chiếu 1-1 sách gốc ↔ sách dịch qua 9 cổng kiểm định.
@@ -76,14 +77,21 @@ KIT="./kit"
 "$CALIBRE_PY" -e "$KIT/epub_gate.py" -- "/duong/dan/sach-dich.epub" \
   --mode only --source "/duong/dan/sach-goc.epub" --strict --json
 
-# 7. Hiệu đính chọn lọc sau DeepSeek (Phiếu vá chọn lọc — không dịch lại từ Calibre)
-# Xem hướng dẫn chi tiết & checklist: skills/ebook-vn-studio/references/selective-proofread-workflow.md
+# 7. Hiệu đính chọn lọc 2 tầng sau DeepSeek (Không dịch lại từ Calibre)
+# Bước 0: Duyệt nhanh concept_candidates (20 khái niệm lõi từ extract_glossary.py --json) ~2 phút
+# Tầng 1 (1 chạm): Đồng bộ thuật ngữ toàn sách + chuẩn hóa viết hoa tiêu đề & 3 lớp Mục lục
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- apply \
+  --translated "/duong/dan/sach-dich.epub" --source "/duong/dan/sach-goc.epub" \
+  --term-rules "./workspace/patch-jobs/<slug>/term_rules.json" \
+  --normalize-heading-case --normalize-typography --dedup-parentheticals \
+  --require-source --tone-style old --json
+
+# Tầng 2 (Song song có chọn lọc): Chỉ trích các đoạn bị cấn từ tối nghĩa / danh từ hóa nặng / câu quá dài
 "$CALIBRE_PY" -e "$KIT/patch_epub.py" -- extract \
   --translated "/duong/dan/sach-dich.epub" --source "/duong/dan/sach-goc.epub" \
-  --hotspot-top 5 --include-toc \
-  --out "./workspace/patch-jobs/<slug>/ticket.json" --json
+  --focused-readability --out "./workspace/patch-jobs/<slug>/ticket.json" --json
 
-# (Tùy chọn khi >35 đoạn) Tách lô biên tập song song & gộp kiểm tra độ khớp từ / mùi AI / ngoặc thẳng
+# Tách lô biên tập song song (tháo vỏ danh từ + đọc phản biện độc lập không nhìn bản gốc) & gộp kiểm định
 "$CALIBRE_PY" -e "$KIT/patch_epub.py" -- split \
   --ticket "./workspace/patch-jobs/<slug>/ticket.json" --batches 5 \
   --out-dir "./workspace/patch-jobs/<slug>/batches" --json
@@ -97,12 +105,21 @@ KIT="./kit"
   --translated "/duong/dan/sach-dich.epub" \
   --ticket "./workspace/patch-jobs/<slug>/ticket_edited.json" \
   --source "/duong/dan/sach-goc.epub" \
-  --term-rules "./workspace/patch-jobs/<slug>/term_rules.json" \
-  --normalize-typography --stitch-splits --dedup-parentheticals \
+  --normalize-heading-case --normalize-typography --stitch-splits --dedup-parentheticals \
   --require-source --tone-style old --json
 
-# Bảng đối chiếu chỉ số trước & sau hiệu đính
+# Bảng đối chiếu chỉ số trước & sau hiệu đính (+ nạp từ mới đã chuẩn hóa vào kit/assets/domain_glossary_vi.txt)
 "$CALIBRE_PY" -e "$KIT/patch_epub.py" -- diff-report \
   --before "./workspace/backups/<ten-ban-sao-luu>.epub" \
   --after "/duong/dan/sach-dich.epub" --source "/duong/dan/sach-goc.epub" --json
+
+# 8. Chuốt sách tiếng Việt tải mạng / không có file gốc tiếng Anh (bị dịch cứng học thuật, câu dài, lỗi OCR)
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- extract \
+  --translated "/duong/dan/sach-tai-mang.epub" --readability --include-toc \
+  --out "./workspace/patch-jobs/<slug>/ticket.json" --json
+# Sau khi biên tập lô & gộp (merge): áp bản vá tự chuẩn hóa dấu thanh + đồng bộ cả 3 lớp mục lục (NCX, nav.xhtml, trang Mục lục trong sách)
+"$CALIBRE_PY" -e "$KIT/patch_epub.py" -- apply \
+  --translated "/duong/dan/sach-tai-mang.epub" \
+  --ticket "./workspace/patch-jobs/<slug>/ticket_edited.json" \
+  --normalize-typography --stitch-splits --dedup-parentheticals --tone-style old --json
 ```

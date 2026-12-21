@@ -53,6 +53,418 @@ NON_PROPER_TITLE_WORDS = frozenset({
     "Under", "Between", "Through", "Against", "During", "Before", "After",
 })
 
+CONCEPT_STOPWORDS = frozenset({
+    "the", "this", "that", "these", "those", "your", "our", "their", "his", "her", "its", "my",
+    "and", "or", "for", "from", "with", "without", "into", "over", "under", "between", "through",
+    "against", "during", "before", "after", "about", "when", "where", "while", "what", "which",
+    "who", "why", "how", "can", "will", "must", "should", "would", "could", "are", "was", "were",
+    "not", "all", "one", "two", "three", "four", "five", "six", "seven", "more", "most", "some",
+    "many", "chapter", "part", "section", "table", "figure", "contents", "index", "introduction",
+    "conclusion", "appendix", "takeaways", "worksheet", "frontmatter", "acknowledgements",
+})
+
+OPAQUE_SINGLE_WORD_RE = re.compile(
+    r"\b(antifragil[a-z]*|anti-fragil[a-z]*|nonlinear[a-z]*|non-linear[a-z]*|"
+    r"asymmetr[a-z]*|counterintuitiv[a-z]*|irreversib[a-z]*|interconnected[a-z]*|"
+    r"anthropocentr[a-z]*|metamorphos[a-z]*|optionality|convexity|ergodicity|"
+    r"heuristics?|stochastic|epistemic|abductiv[a-z]*|dialectic[a-z]*)\b",
+    re.IGNORECASE,
+)
+
+CONCEPT_HIGH_SIGNAL_MODIFIERS = frozenset({
+    "lateral", "diagonal", "asymmetric", "nonlinear", "non-linear", "linear",
+    "antifragile", "anti-fragile", "cognitive", "perspective", "epistemic",
+    "heuristic", "systemic", "second-order", "first-order", "zero-sum",
+    "counterintuitive", "productive", "moral", "stoic", "anthropocentric",
+})
+
+CONCEPT_RARE_MODIFIERS = frozenset({
+    "lateral", "asymmetric", "nonlinear", "non-linear", "antifragile",
+    "anti-fragile", "second-order", "anthropocentric", "epistemic",
+    "counterintuitive",
+})
+
+CONCEPT_HEAD_NOUNS = frozenset({
+    "thinking", "reasoning", "inference", "risk", "risks", "friction", "fluidity",
+    "saturation", "overload", "bias", "fallacy", "paradox", "governor", "collision",
+    "collisions", "advantage", "security", "leadership", "capacity", "loop", "model",
+    "storm", "awakening",
+})
+
+CONCEPT_EXACT_RARE_PAIRS = frozenset({
+    "moral governor", "productive collision", "productive collisions",
+    "diagonal thinking", "perspective fluidity", "cognitive friction",
+})
+
+_CONCEPT_PHRASE_RE = re.compile(r"\b([A-Za-z][A-Za-z-]{2,}(?:\s+[A-Za-z][A-Za-z-]{2,}){1,2})\b")
+_CONCEPT_PAIR_RE = re.compile(
+    r"\b(" + "|".join(re.escape(w) for w in sorted(CONCEPT_HIGH_SIGNAL_MODIFIERS, key=len, reverse=True))
+    + r")\s+(" + "|".join(re.escape(w) for w in sorted(CONCEPT_HEAD_NOUNS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
+)
+
+# Curated offline cultural & philosophical allusions requiring subtext bridging for Vietnamese readers
+PHILOSOPHY_CULTURAL_ALLUSIONS = [
+    {
+        "term": "begging the question",
+        "patterns": (r"\bbegging the question\b",),
+        "category": "fallacy_idiom",
+        "bridging_guide": "Never calque 'cầu xin câu hỏi' or confuse with 'đánh lạc hướng bằng cách đặt câu hỏi'; use 'ngụy biện giả định trước điều cần chứng minh'.",
+    },
+    {
+        "term": "red herring",
+        "patterns": (r"\bred herrings?\b",),
+        "category": "fallacy_idiom",
+        "bridging_guide": "Pair plain-Vietnamese essence 'chiêu đánh lạc hướng' with optional origin image '(tích “cá trích đỏ”)' only where the metaphor/pun matters.",
+    },
+    {
+        "term": "special pleading",
+        "patterns": (r"\bspecial pleading\b",),
+        "category": "fallacy_idiom",
+        "bridging_guide": "Translate as 'ngụy biện xin ngoại lệ riêng' (claiming rules apply to everyone except oneself).",
+    },
+    {
+        "term": "wishful thinking",
+        "patterns": (r"\bwishful thinking\b", r"\bthinking wishfully\b"),
+        "category": "fallacy_idiom",
+        "bridging_guide": "Translate as 'tư duy duy ý chí' (believing something because one wants it to be true).",
+    },
+    {
+        "term": "humpty dumpty",
+        "patterns": (r"\bhumpty dumpty\b",),
+        "category": "literary_wordplay",
+        "bridging_guide": "Reference to Lewis Carroll's Through the Looking-Glass: bending word meanings arbitrarily. Keep name + brief clarifying frame.",
+    },
+    {
+        "term": "argument clinic",
+        "patterns": (r"\barguments? clinic\b",),
+        "category": "satire_wordplay",
+        "bridging_guide": "Monty Python sketch playing on 'argument' (quarrel vs. logical reasoning). Surface both senses in Vietnamese (e.g., Phòng khám Tranh luận / Cãi cùn).",
+    },
+    {
+        "term": "monty python",
+        "patterns": (r"\bmonty python\b",),
+        "category": "british_media",
+        "bridging_guide": "Add a 3–5 word framing tag on first mention (e.g., 'nhóm hài kịch châm biếm Anh').",
+    },
+    {
+        "term": "daily mail",
+        "patterns": (r"\bdaily mail\b",),
+        "category": "british_media",
+        "bridging_guide": "Add a 3–5 word framing tag on first mention (e.g., 'tờ báo lá cải Anh' / 'báo bình dân Anh').",
+    },
+    {
+        "term": "devil's advocate",
+        "patterns": (r"\bdevil['’]s advocate\b",),
+        "category": "idiom",
+        "bridging_guide": "Translate as 'người đóng vai phản biện' (avoid bare literal 'luật sư của quỷ' without explanation).",
+    },
+    {
+        "term": "catch-22",
+        "patterns": (r"\bcatch-22\b",),
+        "category": "literary_idiom",
+        "bridging_guide": "Explain the no-win circular trap cleanly in Vietnamese (e.g., 'thế kẹt luẩn quẩn' / 'nghịch lý không lối thoát').",
+    },
+    {
+        "term": "occam's razor",
+        "patterns": (r"\boccam['’]s razor\b", r"\bockham['’]s razor\b"),
+        "category": "philosophical_principle",
+        "bridging_guide": "Use 'dao cạo Occam' and briefly note the simplicity rule when first introduced.",
+    },
+    {
+        "term": "trojan horse",
+        "patterns": (r"\btrojan horse\b",),
+        "category": "classical_allusion",
+        "bridging_guide": "Use 'con ngựa thành Troy' (hidden trap disguised as a gift).",
+    },
+    {
+        "term": "pyrrhic victory",
+        "patterns": (r"\bpyrrhic victor(?:y|ies)\b",),
+        "category": "classical_allusion",
+        "bridging_guide": "Unpack as 'chiến thắng trả giá đắt' (or 'chiến thắng kiểu Pyrrhus' with brief note).",
+    },
+    {
+        "term": "koan",
+        "patterns": (r"\bkoans?\b",),
+        "category": "eastern_philosophy",
+        "bridging_guide": "Use 'công án Thiền' (paradoxical Zen riddle).",
+    },
+    {
+        "term": "one hand clapping",
+        "patterns": (r"\bone hand clapping\b",),
+        "category": "eastern_philosophy",
+        "bridging_guide": "Famous Zen koan ('tiếng vỗ tay của một bàn tay'); keep brief Zen context if missing.",
+    },
+    {
+        "term": "linda problem",
+        "patterns": (r"\blinda problem\b",),
+        "category": "cognitive_experiment",
+        "bridging_guide": "Kahneman & Tversky's conjunction-fallacy thought experiment ('bài toán Linda').",
+    },
+    {
+        "term": "no true scotsman",
+        "patterns": (r"\bno true scotsman\b",),
+        "category": "fallacy_idiom",
+        "bridging_guide": "Translate as 'ngụy biện không có người Scotland đích thực' (moving the goalposts to protect a generalization).",
+    },
+    {
+        "term": "tabula rasa",
+        "patterns": (r"\btabula rasa\b",),
+        "category": "latin_philosophy",
+        "bridging_guide": "Unpack as 'tờ giấy trắng' (blank slate) on first use.",
+    },
+    {
+        "term": "post hoc",
+        "patterns": (r"\bpost hoc\b",),
+        "category": "latin_fallacy",
+        "bridging_guide": "Unpack the causal fallacy ('sau đó nên do đó' / nhầm lẫn trình tự thành nhân quả).",
+    },
+    {
+        "term": "tu quoque",
+        "patterns": (r"\btu quoque\b",),
+        "category": "latin_fallacy",
+        "bridging_guide": "Unpack as 'ngụy biện anh cũng vậy' (deflecting criticism by pointing out hypocrisy).",
+    },
+    {
+        "term": "socratic method",
+        "patterns": (r"\bsocratic method\b", r"\bsocratic questioning\b"),
+        "category": "philosophical_method",
+        "bridging_guide": "Use 'phương pháp Socrates' / 'nghệ thuật vấn đáp Socrates'.",
+    },
+    {
+        "term": "sacred cow",
+        "patterns": (r"\bsacred cows?\b",),
+        "category": "western_idiom",
+        "bridging_guide": "Unpack as 'vùng cấm bất khả xâm phạm' (optionally pairing with '(những “con bò thiêng” trong tổ chức)' on first mention).",
+    },
+    {
+        "term": "red team",
+        "patterns": (r"\bred team\b",),
+        "category": "military_strategy",
+        "bridging_guide": "Add a concise 3–5 word framing tag on first mention: '“Red Team” (nhóm đóng vai đối thủ giả định)'.",
+    },
+    {
+        "term": "echo chamber",
+        "patterns": (r"\becho chambers?\b",),
+        "category": "media_metaphor",
+        "bridging_guide": "Clarify as 'buồng vang thông tin một chiều' on first mention.",
+    },
+    {
+        "term": "three metamorphoses",
+        "patterns": (r"\bthree metamorphoses\b",),
+        "category": "philosophical_metaphor",
+        "bridging_guide": "Keep dignified philosophical metaphor 'Ba cuộc hóa thân' (never cartoon 'biến hình' or derogatory 'biến thái').",
+    },
+    {
+        "term": "DMV",
+        "patterns": (r"\bDMV\b",),
+        "category": "american_institution",
+        "bridging_guide": "Add a 3–5 word framing tag on first mention: 'DMV (Sở Đăng ký Xe cơ giới Mỹ)'.",
+    },
+    {
+        "term": "IRS",
+        "patterns": (r"\bIRS\b",),
+        "category": "american_institution",
+        "bridging_guide": "Add a 3–5 word framing tag on first mention: 'IRS (Sở Thuế vụ Mỹ)'.",
+    },
+    {
+        "term": "elephant in the room",
+        "patterns": (r"\belephants? in the room\b",),
+        "category": "western_idiom",
+        "bridging_guide": "Never calque bare 'con voi trị giá...'; unpack as 'vấn đề khổng lồ ai cũng thấy mà hay né tránh'.",
+    },
+    {
+        "term": "above and beyond",
+        "patterns": (r"\babove and beyond\b",),
+        "category": "western_idiom",
+        "bridging_guide": "Never calque 'vượt lên trên và xa hơn'; translate as 'vượt xa mong đợi'.",
+    },
+    {
+        "term": "dollars and sense",
+        "patterns": (r"\bdollars and sense\b",),
+        "category": "wordplay_pun",
+        "bridging_guide": "Pun on 'dollars and cents' vs. 'sense'; translate as 'tiền bạc và sự tỉnh táo' (never 'đồng đô và lẽ phải').",
+    },
+    {
+        "term": "silver bullet",
+        "patterns": (r"\bsilver bullets?\b",),
+        "category": "western_idiom",
+        "bridging_guide": "Unpack naturally as 'liều thuốc vạn năng / giải pháp thần kỳ' instead of repeating literal 'viên đạn bạc'.",
+    },
+]
+
+
+def discover_cultural_allusions(full_text: str) -> list[dict]:
+    """Scan source book text offline for Western/philosophical cultural allusions needing subtext bridging."""
+    if not full_text:
+        return []
+    found: list[dict] = []
+    for spec in PHILOSOPHY_CULTURAL_ALLUSIONS:
+        cnt = 0
+        for pat in spec["patterns"]:
+            cnt += len(re.findall(pat, full_text, flags=re.IGNORECASE))
+        if cnt > 0:
+            found.append({
+                "term": spec["term"],
+                "count": cnt,
+                "category": spec["category"],
+                "bridging_guide": spec["bridging_guide"],
+            })
+    found.sort(key=lambda x: (-x["count"], x["term"]))
+    return found
+
+
+def _unpack_hint_for_term(term_low: str, in_heading: bool, is_opaque_single: bool) -> str:
+    if any(k in term_low for k in ("antifragil", "anti-fragil")):
+        return "Avoid literal 'phản giòn' split variants; unpack functionally (e.g., sức bật nghịch cảnh / vững mạnh qua biến động)."
+    if any(k in term_low for k in ("nonlinear", "non-linear")):
+        return "Avoid dense 'tính phi tuyến'; unpack as biến động không theo đường thẳng / nhân quả không tỷ lệ thuận."
+    if "asymmetric" in term_low:
+        return "Clarify functional meaning on first use (e.g., rủi ro lệch cán cân: mất ít, được nhiều)."
+    if "lateral" in term_low:
+        return "Never calque 'bên'; translate functionally as đa chiều / rẽ nhánh."
+    if "governor" in term_low:
+        return "Metaphor of mechanical regulator/limiter, not a civic official (e.g., chốt hãm đạo đức)."
+    if "collision" in term_low:
+        return "Use vivid natural action noun rather than literal 'sản sinh' (e.g., va chạm tạo đột phá)."
+    if is_opaque_single:
+        return "Abstract/coined term: explain concisely in plain Vietnamese on first use and lock 1 canonical term."
+    if in_heading:
+        return "Recurring heading concept: lock 1 natural Vietnamese phrase across TOC and chapters."
+    return "Conceptual term: avoid stacking 'tính/sự/việc'; lock 1 natural Vietnamese equivalent."
+
+
+def discover_book_concepts(
+    full_text: str,
+    prose_text: str,
+    headings: set[str],
+    seen_lower: set[str],
+    top_n: int = 20,
+) -> list[dict]:
+    """Surface uncovered book-specific coined/abstract/heading concepts for a 2-minute pre-translation lock."""
+    headings_joined = "\n".join(headings)
+    headings_low = headings_joined.lower()
+
+    # Map canonical lowercase key -> surface form Counter & flags
+    surface_counts: dict[str, Counter[str]] = {}
+    in_heading_keys: set[str] = set()
+    opaque_keys: set[str] = set()
+
+    # 1. Single-word coined/abstract domain terms (>= 8 chars)
+    for m in OPAQUE_SINGLE_WORD_RE.finditer(full_text):
+        raw = m.group(1)
+        if len(raw) < 8:
+            continue
+        key = raw.lower()
+        if key in seen_lower:
+            continue
+        surface_counts.setdefault(key, Counter())[raw] += 1
+        opaque_keys.add(key)
+    for m in OPAQUE_SINGLE_WORD_RE.finditer(headings_joined):
+        raw = m.group(1)
+        if len(raw) < 8:
+            continue
+        key = raw.lower()
+        if key not in seen_lower:
+            in_heading_keys.add(key)
+
+    # 2. High-signal modifier + conceptual head noun pairs
+    for m in _CONCEPT_PAIR_RE.finditer(full_text):
+        raw = re.sub(r"\s+", " ", m.group(0)).strip()
+        key = raw.lower()
+        if key in seen_lower:
+            continue
+        surface_counts.setdefault(key, Counter())[raw] += 1
+    for m in _CONCEPT_PAIR_RE.finditer(headings_joined):
+        key = re.sub(r"\s+", " ", m.group(0)).strip().lower()
+        if key not in seen_lower:
+            in_heading_keys.add(key)
+
+    # 3. Recurring 2-3 word noun phrases appearing inside headings
+    heading_phrase_keys: set[str] = set()
+    for h in headings:
+        h_clean = re.sub(r"^(?:chapter|part|section)\s+\d+[\s:.-]*", "", h.strip(), flags=re.IGNORECASE)
+        for m in _CONCEPT_PHRASE_RE.finditer(h_clean):
+            raw = re.sub(r"\s+", " ", m.group(1)).strip()
+            parts = [w.lower() for w in raw.split()]
+            if len(parts) < 2:
+                continue
+            if parts[0] in CONCEPT_STOPWORDS or parts[-1] in CONCEPT_STOPWORDS:
+                continue
+            if sum(1 for w in parts if w in CONCEPT_STOPWORDS) >= 1 and len(parts) == 2:
+                continue
+            if any(w.startswith(("chapter", "part", "section")) for w in parts):
+                continue
+            if all(len(w) <= 3 for w in parts):
+                continue
+            key = " ".join(parts)
+            if key in seen_lower or key in heading_phrase_keys:
+                continue
+            heading_phrase_keys.add(key)
+
+    if heading_phrase_keys:
+        full_low = full_text.lower()
+        for key in heading_phrase_keys:
+            cnt = len(re.findall(rf"(?<!\w){re.escape(key)}(?!\w)", full_low))
+            if cnt >= 2:
+                in_heading_keys.add(key)
+                if key not in surface_counts:
+                    # Prefer heading casing
+                    hm = re.search(rf"(?<!\w)({re.escape(key)})(?!\w)", headings_joined, flags=re.IGNORECASE)
+                    surf = hm.group(1) if hm else key.title()
+                    surface_counts.setdefault(key, Counter())[surf] += cnt
+
+    scored: list[tuple[int, int, str, dict]] = []
+    for key, cnt_map in surface_counts.items():
+        if key in seen_lower:
+            continue
+        total_cnt = sum(cnt_map.values())
+        in_h = key in in_heading_keys or bool(re.search(rf"(?<!\w){re.escape(key)}(?!\w)", headings_low))
+        is_opaque = key in opaque_keys
+        parts = key.split()
+        is_high_signal_pair = (
+            len(parts) == 2
+            and parts[0] in CONCEPT_HIGH_SIGNAL_MODIFIERS
+            and parts[1] in CONCEPT_HEAD_NOUNS
+        )
+        is_rare_pair = is_high_signal_pair and (
+            parts[0] in CONCEPT_RARE_MODIFIERS or key in CONCEPT_EXACT_RARE_PAIRS
+        )
+
+        # Qualification thresholds
+        if is_opaque:
+            if not (total_cnt >= 2 or in_h):
+                continue
+        elif is_rare_pair:
+            if total_cnt < 1:
+                continue
+        elif is_high_signal_pair:
+            if not (total_cnt >= 3 or (in_h and total_cnt >= 2)):
+                continue
+        else:
+            if not (in_h and total_cnt >= 2):
+                continue
+
+        # Prefer most frequent lowercase/title surface form
+        best_surf = cnt_map.most_common(1)[0][0]
+        score = (5 if in_h else 0) + min(total_cnt, 25) + (4 if (is_opaque or is_rare_pair) else 0)
+        scored.append((
+            -score,
+            -total_cnt,
+            key,
+            {
+                "term": best_surf,
+                "count": total_cnt,
+                "in_heading": in_h,
+                "unpack_hint": _unpack_hint_for_term(key, in_h, is_opaque),
+            },
+        ))
+
+    scored.sort()
+    # Deduplicate near-identical prefixes only when a longer multi-word phrase isn't obscured;
+    # keep all top distinct concepts sorted by score.
+    return [item[3] for item in scored[:top_n]]
+
 
 def load_glossary_bank(bank_path: str) -> list[tuple[str, str]]:
     """Load 2-line Bookfere glossary pairs from a text file."""
@@ -361,6 +773,18 @@ def build_glossary(
     if include_proper_nouns:
         active_entries.extend(review_candidates)
 
+    # 2b. Surface uncovered book-specific core concepts (NOT auto-frozen in glossary.txt)
+    concept_candidates = discover_book_concepts(
+        full_text=full_text,
+        prose_text=prose_text,
+        headings=headings,
+        seen_lower={s.lower() for s in seen_src},
+        top_n=20,
+    )
+
+    # 2c. Surface cultural & philosophical allusions requiring subtext bridging
+    cultural_allusions = discover_cultural_allusions(full_text)
+
     # 3. Sort LONGEST source phrase first for str.replace() safety
     active_entries.sort(key=lambda x: (-len(x["term"]), -x["count"], x["term"]))
 
@@ -385,6 +809,8 @@ def build_glossary(
         "matched_pack_count": sum(1 for e in matched_entries if str(e["source"]).startswith("pack:")),
         "active_entries_count": len(active_entries),
         "review_candidates_count": len(review_candidates),
+        "concept_candidates_count": len(concept_candidates),
+        "cultural_allusions_count": len(cultural_allusions),
         "unsafe_skipped": unsafe_skipped,
         "collision_quarantined_count": len(collision_quarantined),
         "collision_quarantined": collision_quarantined[:20],
@@ -393,6 +819,8 @@ def build_glossary(
         "clutter_warnings": clutter_warnings,
         "entries": active_entries,
         "review_candidates": review_candidates,
+        "concept_candidates": concept_candidates,
+        "cultural_allusions": cultural_allusions,
     }
 
 

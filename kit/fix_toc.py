@@ -552,6 +552,7 @@ def inspect_and_repair_toc(
     restored_flattened_html_toc = 0
     empty_lists_removed = 0
     toc_tree_fixes = 0
+    nav_toc_files = 0
     broken_ncx = []
     broken_html_links = []
 
@@ -714,6 +715,7 @@ def inspect_and_repair_toc(
             root = html_map[hname]
             hdir = posixpath.dirname(hname)
             nav_changed = False
+            h_has_valid_nav_toc = False
             for nav in list(root.iter()):
                 if not isinstance(nav.tag, str) or localname(nav).lower() != "nav":
                     continue
@@ -726,6 +728,14 @@ def inspect_and_repair_toc(
                 is_toc_nav = (not is_hidden_aux) and (
                     "toc" in epub_type or nav.get("role") == "doc-toc" or nav.get("id") == "toc"
                 )
+                if is_toc_nav:
+                    nav_a_cnt = sum(
+                        1
+                        for el in nav.iter()
+                        if isinstance(el.tag, str) and localname(el).lower() == "a" and (el.get("href") or "").strip()
+                    )
+                    if nav_a_cnt >= 1:
+                        h_has_valid_nav_toc = True
 
                 list_children = [c for c in nav if isinstance(c.tag, str) and localname(c).lower() in ("ol", "ul")]
                 if is_hidden_aux:
@@ -825,6 +835,8 @@ def inspect_and_repair_toc(
 
             if repair_broken_anchors and nav_changed:
                 updated[hname] = etree.tostring(root, encoding="utf-8", xml_declaration=True)
+            if h_has_valid_nav_toc:
+                nav_toc_files += 1
 
         # Check internal <a href="..."> links across HTML files (including any rebuilt nav links)
         for hname, root in html_map.items():
@@ -885,6 +897,7 @@ def inspect_and_repair_toc(
     return {
         "epub": epub_path,
         "ncx_files": len(ncx_paths),
+        "nav_toc_files": nav_toc_files,
         "broken_ncx": broken_ncx,
         "broken_html_links": broken_html_links,
         "repaired_ncx": repaired_ncx,

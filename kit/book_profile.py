@@ -40,6 +40,18 @@ VOICE_PRESETS = {
         "pronouns": 'Use neutral/inclusive Vietnamese ("chúng ta", "người đọc", or impersonal subject) consistently unless the author explicitly uses "tôi".',
         "extra": "Keep conceptual frameworks, citations, and numerical reasoning exact.",
     },
+    "thinking_philosophy": {
+        "label": "Thinking / Logic / Philosophy",
+        "tone": "Clear, lively, wry yet rigorous Vietnamese prose; unpack abstract concepts into plain language instead of literal academic calques.",
+        "pronouns": 'Author/narrator -> "tôi" (or "chúng ta" for shared reasoning); address reader directly as "bạn" consistently.',
+        "extra": (
+            "Bridge cultural and philosophical subtext for Vietnamese readers: "
+            "(1) add a 3–5 word framing tag for unfamiliar local media/institutions on first mention (e.g., Daily Mail, BBC); "
+            "(2) surface both meanings of wordplay, satire, or double-entendre references (e.g., Monty Python's Argument Clinic); "
+            "(3) pair Western idioms/fallacies with their plain-Vietnamese essence plus original image (e.g., red herring, straw man, Humpty Dumpty); "
+            "(4) translate language-trap specimens naturally and keep the short English trigger phrase in parentheses."
+        ),
+    },
     "nonfiction_memoir": {
         "label": "Non-fiction / Narrative & Memoir",
         "tone": "Warm, reflective, authentic first-person storytelling with natural cadence.",
@@ -85,6 +97,55 @@ STANDARD_TITLE_HINTS = (
     "rfc ",
     "iiba",
     "methodology",
+)
+
+THINKING_TITLE_HINTS = (
+    "critical thinking",
+    "reverse thinking",
+    "thinking, fast",
+    "socratic",
+    "philosophy",
+    "fallac",
+    "logic",
+    "cognition",
+    "common knowledge",
+    "beautiful question",
+    "paradox",
+    "stoic",
+    "epistem",
+    "rational",
+    "six thinking hats",
+)
+
+THINKING_BODY_MARKERS = (
+    "socrates",
+    "aristotle",
+    "plato",
+    "kant",
+    "hume",
+    "descartes",
+    "popper",
+    "kahneman",
+    "fallacy",
+    "fallacies",
+    "syllogism",
+    "premise",
+    "premises",
+    "paradox",
+    "deductive",
+    "inductive",
+    "thought experiment",
+    "straw man",
+    "ad hominem",
+    "begging the question",
+    "epistemology",
+    "dialectic",
+    "cognitive bias",
+)
+
+_THINKING_MARKER_RE = re.compile(
+    r"\b(?:" + "|".join(re.escape(m) for m in sorted(THINKING_BODY_MARKERS, key=len, reverse=True)) + r")\b",
+    re.IGNORECASE,
 )
 
 
@@ -220,6 +281,11 @@ def analyze_book_profile(
         any(k in title_low or k in author_low for k in STANDARD_TITLE_HINTS)
         or (third_ratio >= 0.70 and second_ratio < 0.12 and heading_ratio >= 0.03)
     )
+    thinking_marker_hits = [m.group(0).lower() for m in _THINKING_MARKER_RE.finditer("\n".join(text_parts))]
+    is_thinking_philosophy = (
+        any(k in title_low for k in THINKING_TITLE_HINTS)
+        or (len(set(thinking_marker_hits)) >= 4 and len(thinking_marker_hits) >= 20)
+    )
     is_dummies_or_guide = any(
         k in title_low for k in ("for dummies", "handbook", "playbook", "guide", "how to", "skills", "prompts", "principles")
     )
@@ -227,6 +293,8 @@ def analyze_book_profile(
         detected_genre = genre_override
     elif is_technical_standard:
         detected_genre = "technical_standard"
+    elif is_thinking_philosophy:
+        detected_genre = "thinking_philosophy"
     elif is_dummies_or_guide or (list_ratio >= 0.08 and second_ratio >= 0.20) or (practical_ratio >= 0.06 and second_ratio >= 0.15):
         detected_genre = "nonfiction_practical"
     elif heading_ratio >= 0.045 or list_ratio >= 0.06:

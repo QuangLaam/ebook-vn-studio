@@ -300,7 +300,7 @@ def run_epub_gate(
         "zero_mega_blobs": {"ok": len(mega_blobs) == 0, "count": len(mega_blobs), "samples": mega_blobs[:5]},
         "zero_sliced_strips": {"ok": len(sliced_pairs) == 0, "count": len(sliced_pairs), "samples": sliced_pairs[:5]},
         "toc_integrity": {
-            "ok": toc_report["passed"] and toc_report["ncx_files"] >= 1,
+            "ok": toc_report["passed"] and (toc_report["ncx_files"] >= 1 or toc_report.get("nav_toc_files", 0) >= 1),
             "broken_ncx": toc_report["broken_ncx"][:5],
             "broken_html_links": toc_report["broken_html_links"][:5],
         },

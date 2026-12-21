@@ -24,6 +24,7 @@ import posixpath
 import re
 import shutil
 import sys
+import unicodedata
 import zipfile
 from lxml import etree
 
@@ -32,21 +33,28 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from kit.audit_exceptions import (
+    ACADEMIC_STIFFNESS_PATTERNS,
     AI_TELL_PATTERNS,
     GENERIC_PRONOUN_CALQUE_RE,
+    OPAQUE_CALQUE_PATTERNS,
     TRANSLATIONESE_PATTERNS,
+    VI_DIACRITIC_RE,
+    _count_long_dense_sentences,
+    _count_mid_title_case,
     audit_epub_exceptions,
 )
 from kit.compare_books import compare_books
 from kit.epub_gate import run_epub_gate
+from kit.fix_toc import INBOOK_TOC_HEADING_RE
 from kit.security import (
     localname,
     parse_xml_safe,
     sanitize_xhtml_tree,
     validate_zip_members,
 )
+from kit.vi_linguistics import normalize_tone_style
 
-BLOCK_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote"})
+BLOCK_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "li", "blockquote", "td", "th"})
 SKIP_SUBTREE_TAGS = frozenset({"code", "pre", "script", "style", "svg", "math"})
 CRITICAL_INLINE_TAGS = frozenset({"a", "sup", "sub", "img", "code", "br"})
 INLINE_TOKEN_RE = re.compile(r"«(/?)(t\d+)(/?)»")
@@ -56,6 +64,217 @@ CITATION_RE = re.compile(
 )
 OPEN_QUOTE_PREV_CHARS = frozenset(" \t\r\n([{\u2014\u2013-/\u201c\u2018:")
 DEFAULT_PAREN_SKIP = frozenset({"ed", "eds", "etc", "ibid", "vol", "pp", "cf", "vs", "fig", "no", "p"})
+_NOMINAL_DENSE_RE = re.compile(r"\b(?:sự|việc|tính)\s+[a-zà-ỹ]{2,}", re.I)
+_NOMINAL_CHAIN_RE = re.compile(r"\b(?:sự|việc|tính)\s+[a-zà-ỹ]{2,}\s+[a-zà-ỹ]{2,}", re.I)
+_ABSTRACT_TINH_RE = re.compile(
+    r"\btính\s+(?:phi\s+tuyến|phản\s+giòn|toàn\s+ảnh|phân\s+cực|cảm\s+xúc|năng\s+động|"
+    r"không\s+thể\s+đảo|mạch\s+lạc|bất\s+đối\s+xứng|linh\s+hoạt\s+góc\s+nhìn|đối\s+đầu)\b",
+    re.I,
+)
+_SERIES_AND_OCR_READABILITY_RE = re.compile(
+    r"\b(?:tư\s+tưởng|lô\s+gic|thường\s+nghiệm|đi\s+trước|phê\s+phán|hướng\s+đạo|"
+    r"tâm\s+thức\s+trí\s+tuệ|tiêu\s+dùng\s+thông\s+tin|bộ\s+môn|ý\s+niệm\s+\d|"
+    r"thúng\s+ta|tìm\s+hiếu|theo\s+kiếu|tống\s+quát|lần\s+lộn|kết\s+luân|cấm\s+nang|"
+    r"răng|chăng|đăn|qui\s+[a-zà-ỹ]{2,})\b",
+    re.I,
+)
+
+_CULTURAL_SUBTEXT_EN_RE = re.compile(
+    r"(?:humpty\s+dumpty|monty\s+python|arguments?\s+clinic|daily\s+mail|"
+    r"red\s+herrings?|begging\s+the\s+question|special\s+pleading|"
+    r"thinking\s+wishfully|wishful\s+thinking|devil['’]s\s+advocate|"
+    r"catch-22|pyrrhic|no\s+true\s+scotsman|\bkoan\b|one\s+hand\s+clapping|"
+    r"linda\s+problem|\bpuns?\b|wordplay|play\s+on\s+words|"
+    r"sacred\s+cows?|red\s+team|echo\s+chambers?|three\s+metamorphoses|"
+    r"ghosts\s+of\s+future\s+past|theology\s+of\s+crisis|tyranny\s+of|"
+    r"\bDMV\b|\bIRS\b|elephants?\s+in\s+the\s+room|above\s+and\s+beyond|"
+    r"dollars\s+and\s+sense|heavens\s+to\s+bestie|blinded\s+by\s+delight)",
+    re.I,
+)
+_CULTURAL_SUBTEXT_VI_RE = re.compile(
+    r"(?:Humpty\s+Dumpty|Monty\s+Python|Phòng\s+khám\s+Lập\s+luận|Daily\s+Mail|cá\s+trích\s+đỏ|Red\s+Herring|"
+    r"Người\s+biện\s+hộ\s+cho\s+(?:Ác\s+)?quỷ|bò\s+thiêng|Red\s+Team|biến\s+thái\s+(?:\d|đối\s+kháng)|"
+    r"bóng\s+ma\s+của\s+quá\s+khứ\s+tương\s+lai|Thần\s+học\s+của\s+khủng\s+hoảng|"
+    r"vượt\s+lên\s+trên\s+và\s+xa\s+hơn|Đồng\s+đô\s+và\s+lẽ\s+phải|"
+    r"Trời\s+ơi\s+đất\s+hỡi:\s+Biến\s+CFO|con\s+voi\s+trị\s+giá|MÙ\s+QUÁNG\s+VÌ\s+SỰ\s+HÀI\s+LÒNG)",
+    re.I,
+)
+_EN_FUNC_OR_FALLACY_RE = re.compile(
+    r"\b(?:the|of|and|with|into|from|when|what|how|why|pleading|herrings?|thinking|arguments?)\b|\b[a-z]{3,}ing\b",
+    re.I,
+)
+
+# Proper nouns, brand names, and philosophical schools whose capitalization must survive Vietnamese heading sentence-case
+DEFAULT_HEADING_PRESERVE_PHRASES = (
+    "Khắc kỷ",
+    "Tim Cook",
+    "Satya Nadella",
+    "Patrick van Esch",
+    "TikTok",
+    "Apple",
+    "Microsoft",
+    "Patagonia",
+    "Nokia",
+    "LEGO",
+    "Pfizer",
+    "Taleb",
+    "Kahneman",
+    "Socrates",
+    "Marcus Aurelius",
+    "Seneca",
+    "Epictetus",
+    "Việt Nam",
+)
+_ROMAN_NUM_RE = re.compile(r"^[IVXLCDM]+$")
+_HEADING_RESET_CHARS = frozenset(":—–.?!(\u201c\"[")
+
+
+def _normalize_vi_heading_case(text: str, preserve_terms: set[str] | None = None) -> str:
+    """Convert English Mid-Sentence Title Case in Vietnamese headings/TOC labels to natural sentence case.
+
+    Preserves sentence/clause-initial words (after :, —, –, ., ?, !, (, “, \"), ALL-CAPS acronyms
+    (DEFUSE, 4D, AI, KPI, CEO, LEGO), Roman numerals (I, II, III, IV), and proper nouns/schools.
+    """
+    if not text or text.isupper():
+        return text
+    _toks = text.split()
+    _title_words = sum(
+        1 for w in _toks[1:]
+        if (wc := w.strip("“”\"'(),.;:!?[]")) and len(wc) >= 2 and wc[0].isupper() and any(c.islower() for c in wc[1:])
+    )
+    if _count_mid_title_case(text) < 2 and _title_words < 3:
+        return text
+
+    phrases = sorted(
+        set(DEFAULT_HEADING_PRESERVE_PHRASES) | set(preserve_terms or ()),
+        key=len,
+        reverse=True,
+    )
+    # Mark protected character spans (exact case-sensitive match, word boundaries)
+    protected: list[tuple[int, int]] = []
+    for ph in phrases:
+        for m in re.finditer(rf"(?<!\w){re.escape(ph)}(?!\w)", text):
+            protected.append((m.start(), m.end()))
+
+    def _is_protected(start: int, end: int) -> bool:
+        return any(ps <= start and end <= pe for ps, pe in protected)
+
+    # Split preserving exact whitespace
+    parts = re.split(r"(\s+)", text)
+    out: list[str] = []
+    pos = 0
+    reset_next = True
+    word_idx = 0
+    for part in parts:
+        if not part:
+            continue
+        if part.isspace():
+            out.append(part)
+            pos += len(part)
+            continue
+
+        start, end = pos, pos + len(part)
+        lead = ""
+        trail = ""
+        core = part
+        m_lead = re.match(r"^[“”\"'(\[]+", core)
+        if m_lead:
+            lead = m_lead.group(0)
+            core = core[len(lead):]
+        m_trail = re.search(r"[“”\"'),.;:!?\]—–-]+$", core)
+        if m_trail:
+            trail = m_trail.group(0)
+            core = core[: len(core) - len(trail)]
+
+        core_start = start + len(lead)
+        core_end = core_start + len(core)
+        new_core = core
+
+        if core and not reset_next and word_idx > 0:
+            # Skip ALL-CAPS acronyms, mixed-alnum tags (4D, 15-Min), Roman numerals, hyphenated words starting with ALL-CAPS
+            is_all_upper = core.isupper() and len(core) >= 1
+            is_roman = bool(_ROMAN_NUM_RE.match(core))
+            is_alnum_code = any(ch.isdigit() for ch in core)
+            # Keep "Phần I", "Chương 1", "Bước 2", "Va chạm 3" — number is next word anyway
+            if (
+                not is_all_upper
+                and not is_roman
+                and not is_alnum_code
+                and core[0].isupper()
+                and any(ch.islower() for ch in core[1:])
+                and not _is_protected(core_start, core_end)
+            ):
+                # Lowercase only words after sentence-start (preserve e.g. iOS/ePub if first letter lower — already excluded)
+                # Preserve capitalized token right after "Phần"/"Chương" isn't needed for Vietnamese common nouns,
+                # except keep hyphenated suffix intact if ALL-CAPS.
+                if "-" in core:
+                    h_parts = core.split("-")
+                    new_core = "-".join(
+                        hp if (hp.isupper() or any(c.isdigit() for c in hp)) else (hp[0].lower() + hp[1:] if hp else hp)
+                        for hp in h_parts
+                    )
+                else:
+                    new_core = core[0].lower() + core[1:]
+
+        out.append(lead + new_core + trail)
+        # Decide whether the NEXT word starts a fresh clause/title segment
+        if any(ch in _HEADING_RESET_CHARS for ch in trail) or (core in ("—", "–")):
+            reset_next = True
+        elif not core and any(ch in _HEADING_RESET_CHARS for ch in lead):
+            reset_next = True
+        else:
+            # Also keep word right after opening paren capitalized only if lead had '(' (handled if word had leading '(')
+            reset_next = False
+        # Wait: if current word had leading '(' and NO closing ')', the word INSIDE '(' was already reset_next=True? No, fix below:
+        pos = end
+        word_idx += 1
+
+    # Re-run clause check cleanly for leading '(' / '“' attached directly to first word inside parens/quotes
+    res = "".join(out)
+    res = re.sub(
+        r"([:\u2014\u2013.?!(\u201c\"\[])(\s*)([a-zà-ỹ])",
+        lambda m: m.group(1) + m.group(2) + m.group(3).upper(),
+        res,
+    )
+    # Restore "Việt Nam" etc. if lowercase crept inside edge case
+    for ph in phrases:
+        if any(c.isupper() for c in ph):
+            res = re.sub(rf"(?<!\w){re.escape(ph.lower())}(?!\w)", ph, res)
+    # Ensure very first alphabetic char stays uppercase
+    res = re.sub(r"^(\s*[“\"'(\[]*)([a-zà-ỹ])", lambda m: m.group(1) + m.group(2).upper(), res)
+    # Keep the first word right after a leading structural number prefix capitalized (e.g. "Chương 10 Tư duy...")
+    res = re.sub(
+        r"^((?:Chương|Phần|Mục|Phụ\s+lục|Bài)\s+(?:\d+|[IVXLCDM]+)\s+)([a-zà-ỹ])",
+        lambda m: m.group(1) + m.group(2).upper(),
+        res,
+    )
+    return res
+
+
+def _normalize_heading_case_in_block(block_el, preserve_terms: set[str] | None = None) -> int:
+    """Apply Vietnamese sentence-case normalization to a heading element while preserving inline markup."""
+    if localname(block_el).lower() not in ("h1", "h2", "h3", "h4", "h5", "h6"):
+        return 0
+    full_plain = _plain_text(block_el)
+    if _count_mid_title_case(full_plain) < 2:
+        return 0
+    if len(block_el) == 0:
+        if block_el.text:
+            new_t = _normalize_vi_heading_case(block_el.text, preserve_terms=preserve_terms)
+            if new_t != block_el.text:
+                block_el.text = new_t
+                return 1
+        return 0
+    tok, imap = _tokenize_inline(block_el)
+    # Protect inline marker tokens during normalization by temporarily checking only prose text
+    new_tok = _normalize_vi_heading_case(tok, preserve_terms=preserve_terms)
+    if new_tok == tok:
+        return 0
+    # Ensure inline markers stay intact
+    if [m.group(0) for m in INLINE_TOKEN_RE.finditer(new_tok)] != [m.group(0) for m in INLINE_TOKEN_RE.finditer(tok)]:
+        return 0
+    ok, _err = _restore_inline(block_el, new_tok, imap)
+    return 1 if ok else 0
 
 
 def _sha256_text(text: str) -> str:
@@ -147,7 +366,7 @@ def _iter_block_elements(body):
         tag = localname(el).lower()
         if tag not in BLOCK_TAGS:
             continue
-        if tag in ("blockquote", "li"):
+        if tag in ("blockquote", "li", "td", "th"):
             has_nested_block = any(
                 isinstance(ch.tag, str) and localname(ch).lower() in BLOCK_TAGS
                 for ch in el.iterdescendants()
@@ -292,15 +511,28 @@ def _is_citation_text(text: str) -> bool:
     return False
 
 
-def _detect_reasons(text: str, term_rules: list[dict] | None = None, repeated_parens: set[str] | None = None) -> list[str]:
+def _detect_reasons(
+    text: str,
+    term_rules: list[dict] | None = None,
+    repeated_parens: set[str] | None = None,
+    readability: bool = False,
+    focused_readability: bool = False,
+    tag: str = "",
+    src_en: str = "",
+) -> list[str]:
     reasons: list[str] = []
     if _is_citation_text(text):
         return reasons
 
     for m in GENERIC_PRONOUN_CALQUE_RE.findall(text):
-        tag = f"pronoun_calque:{m.lower()}"
-        if tag not in reasons:
-            reasons.append(tag)
+        rt = f"pronoun_calque:{m.lower()}"
+        if rt not in reasons:
+            reasons.append(rt)
+    for pat, label in OPAQUE_CALQUE_PATTERNS:
+        if pat.search(text):
+            rt = f"opaque_calque:{label}"
+            if rt not in reasons:
+                reasons.append(rt)
     for pat, label in TRANSLATIONESE_PATTERNS:
         if pat.search(text):
             reasons.append(f"translationese:{label}")
@@ -308,21 +540,77 @@ def _detect_reasons(text: str, term_rules: list[dict] | None = None, repeated_pa
         if pat.search(text):
             reasons.append(f"ai_tell:{label}")
 
+    is_heading = tag in ("h1", "h2", "h3", "h4", "h5", "h6")
+    if readability:
+        for pat, label in ACADEMIC_STIFFNESS_PATTERNS:
+            if pat.search(text):
+                rt = f"academic_stiffness:{label}"
+                if rt not in reasons:
+                    reasons.append(rt)
+        if len(_NOMINAL_DENSE_RE.findall(text)) >= 2:
+            reasons.append("nominal_density")
+        if _count_long_dense_sentences(text) > 0:
+            reasons.append("long_dense_sentence")
+        if _count_mid_title_case(text) >= 2:
+            reasons.append("mid_title_case")
+        if tag in ("h1", "h2", "h3", "h4"):
+            reasons.append("heading_review")
+        if _SERIES_AND_OCR_READABILITY_RE.search(text):
+            reasons.append("series_term_or_ocr")
+        if len(text.split()) >= 28:
+            reasons.append("long_block_review")
+    elif focused_readability:
+        for pat, label in ACADEMIC_STIFFNESS_PATTERNS:
+            if pat.search(text):
+                rt = f"academic_stiffness:{label}"
+                if rt not in reasons:
+                    reasons.append(rt)
+        if is_heading:
+            if _count_mid_title_case(text) >= 2:
+                reasons.append("mid_title_case")
+        else:
+            if len(_NOMINAL_DENSE_RE.findall(text)) >= 3 or _ABSTRACT_TINH_RE.search(text):
+                reasons.append("heavy_nominalization")
+            if any(
+                len(s.split()) >= 40 or (len(s.split()) >= 30 and (s.count(",") + s.count(";")) >= 4)
+                for s in re.split(r"[.!?…]+", text)
+            ):
+                reasons.append("very_dense_sentence")
+        if (src_en and _CULTURAL_SUBTEXT_EN_RE.search(src_en)) or _CULTURAL_SUBTEXT_VI_RE.search(text):
+            if "cultural_subtext_or_wordplay" not in reasons:
+                reasons.append("cultural_subtext_or_wordplay")
+
+    # Always flag untranslated English prose or heading leaks (even without focused_readability)
+    if text and not VI_DIACRITIC_RE.search(text):
+        no_urls = re.sub(r"https?://\S+|\S+@\S+", "", text)
+        en_words = re.findall(r"\b[A-Za-z]{4,}\b", no_urls)
+        if not is_heading and len(en_words) >= 6:
+            if "untranslated_english_leak" not in reasons:
+                reasons.append("untranslated_english_leak")
+        elif is_heading and len(en_words) >= 2:
+            if not re.match(r"^(?:chapter|part|section|appendix|figure|table)\s+(?:\d+|[IVXLCDM]+)\b[\s:.-]*$", text.strip(), re.I):
+                has_lower_or_func = (
+                    any(w[0].islower() for w in no_urls.split() if w.isalpha())
+                    or bool(_EN_FUNC_OR_FALLACY_RE.search(no_urls))
+                )
+                if has_lower_or_func and "untranslated_english_leak" not in reasons:
+                    reasons.append("untranslated_english_leak")
+
     if repeated_parens:
         for m in re.finditer(r"\(([A-Za-z][A-Za-z \-]{2,28})\)", text):
             key = m.group(1).strip().lower()
             if key in repeated_parens:
-                tag = f"repeated_parenthetical:{key}"
-                if tag not in reasons:
-                    reasons.append(tag)
+                rt = f"repeated_parenthetical:{key}"
+                if rt not in reasons:
+                    reasons.append(rt)
 
     if term_rules:
         for rule in term_rules:
             flags = 0 if rule.get("case_sensitive", False) else re.I
             if re.search(rule["pattern"], text, flags):
-                tag = f"term_drift:{rule.get('label', rule['pattern'])}"
-                if tag not in reasons:
-                    reasons.append(tag)
+                rt = f"term_drift:{rule.get('label', rule['pattern'])}"
+                if rt not in reasons:
+                    reasons.append(rt)
     return reasons
 
 
@@ -476,6 +764,8 @@ def extract_tickets(
     include_toc: bool = False,
     term_rules_path: str | None = None,
     all_blocks_in_chapters: bool = False,
+    readability: bool = False,
+    focused_readability: bool = False,
 ) -> dict:
     """Extract ONLY flagged paragraphs (plus optional TOC entries) into a JSON patch ticket."""
     term_rules = _load_term_rules(term_rules_path)
@@ -515,12 +805,23 @@ def extract_tickets(
 
                 if selected_files is not None and not any(sel == bn or sel == sp or sel in sp for sel in selected_files):
                     continue
+                if selected_files is None and (sp == info["nav_path"] or _is_inbook_toc_root(root)):
+                    continue
 
                 for idx, el in enumerate(vi_blocks):
                     plain = _plain_text(el)
                     if not plain:
                         continue
-                    reasons = _detect_reasons(plain, term_rules=term_rules, repeated_parens=repeated_parens)
+                    src_en_val = src_aligned[idx] if idx < len(src_aligned) else ""
+                    reasons = _detect_reasons(
+                        plain,
+                        term_rules=term_rules,
+                        repeated_parens=repeated_parens,
+                        readability=readability,
+                        focused_readability=focused_readability,
+                        tag=localname(el).lower(),
+                        src_en=src_en_val,
+                    )
                     if not reasons and not all_blocks_in_chapters:
                         continue
                     tokenized, inline_map = _tokenize_inline(el)
@@ -529,22 +830,23 @@ def extract_tickets(
                         for k, v in inline_map.items()
                     ]
                     tid = f"P{len(tickets) + 1:04d}"
-                    tickets.append(
-                        {
-                            "id": tid,
-                            "kind": "block",
-                            "file": sp,
-                            "block_index": idx,
-                            "tag": localname(el).lower(),
-                            "before_sha256": _sha256_text(tokenized),
-                            "alignment_confidence": align_conf,
-                            "reasons": reasons or ["chapter_review"],
-                            "inline_tokens": inline_summary,
-                            "src_en": src_aligned[idx] if idx < len(src_aligned) else "",
-                            "vi_current": tokenized,
-                            "vi_new": None,
-                        }
-                    )
+                    ticket_obj = {
+                        "id": tid,
+                        "kind": "block",
+                        "file": sp,
+                        "block_index": idx,
+                        "tag": localname(el).lower(),
+                        "before_sha256": _sha256_text(tokenized),
+                        "alignment_confidence": align_conf,
+                        "reasons": reasons or ["chapter_review"],
+                        "inline_tokens": inline_summary,
+                        "src_en": src_en_val,
+                        "vi_current": tokenized,
+                        "vi_new": None,
+                    }
+                    if "untranslated_english_leak" in reasons:
+                        ticket_obj["allow_retranslate"] = True
+                    tickets.append(ticket_obj)
                     chapter_stats[bn] = chapter_stats.get(bn, 0) + 1
 
             if include_toc:
@@ -673,6 +975,72 @@ def _smart_quotes_in_block(block_el) -> int:
                 prev_char = ch
         setattr(node, attr, "".join(out_chars))
     return changed
+
+
+def _normalize_nfc_and_tone_in_block(block_el, tone_style: str = "old") -> int:
+    """Normalize text/tail nodes to Unicode NFC and target Vietnamese tone placement style."""
+    if localname(block_el).lower() in SKIP_SUBTREE_TAGS:
+        return 0
+    is_cit = _is_citation_text(_plain_text(block_el))
+    changed = 0
+    for node in block_el.iter():
+        if not isinstance(node.tag, str):
+            continue
+        if localname(node).lower() in SKIP_SUBTREE_TAGS:
+            continue
+        for attr in ("text", "tail"):
+            val = getattr(node, attr)
+            if not val:
+                continue
+            new_val = unicodedata.normalize("NFC", val)
+            if tone_style in ("old", "new") and not is_cit:
+                new_val, t_ch = normalize_tone_style(new_val, style=tone_style)
+                changed += t_ch
+            if new_val != val:
+                if new_val == unicodedata.normalize("NFC", val) and changed == 0:
+                    changed += 1
+                setattr(node, attr, new_val)
+    return changed
+
+
+def _heading_anchor_id(el) -> str | None:
+    """Return anchor id on a heading element itself, or on an enclosing section/div where it is the first heading."""
+    eid = (el.get("id") or "").strip()
+    if eid:
+        return eid
+    parent = el.getparent()
+    while parent is not None and isinstance(parent.tag, str):
+        ptag = localname(parent).lower()
+        if ptag in ("section", "div"):
+            pid = (parent.get("id") or "").strip()
+            if pid:
+                for desc in parent.iterdescendants():
+                    if isinstance(desc.tag, str) and localname(desc).lower() in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                        return pid if desc is el else None
+        parent = parent.getparent()
+    return None
+
+
+def _is_inbook_toc_root(root) -> bool:
+    """Return True if an XHTML document's first h1/h2 matches an in-book Table of Contents heading."""
+    bodies = root.xpath("//*[local-name()='body']")
+    if not bodies:
+        return False
+    for el in bodies[0].iter():
+        if isinstance(el.tag, str) and localname(el).lower() in ("h1", "h2"):
+            txt = _plain_text(el)
+            if txt:
+                return bool(INBOOK_TOC_HEADING_RE.match(txt))
+    return False
+
+
+def _split_zip_target(base_dir: str, href: str) -> tuple[str, str]:
+    """Normalize an href/src relative to base_dir into (zip_path, fragment_id)."""
+    path_part, _, frag = (href or "").partition("#")
+    path_clean = path_part.split("?", 1)[0].strip()
+    if not path_clean:
+        return "", frag
+    return _normalize_zip_path(base_dir, path_clean), frag
 
 
 def _normalize_ellipses_in_block(block_el) -> int:
@@ -844,6 +1212,7 @@ def apply_patches(
     output_path: str | None = None,
     backup_dir: str | None = None,
     normalize_typography: bool = False,
+    normalize_heading_case: bool = False,
     stitch_splits: bool = False,
     dedup_parentheticals: bool = False,
     term_rules_path: str | None = None,
@@ -897,15 +1266,19 @@ def apply_patches(
         "ticket_rejected": [],
         "toc_applied": 0,
         "toc_rejected": [],
+        "toc_links_synced": 0,
         "term_replacements": {},
         "quotes_converted": 0,
         "ellipses_converted": 0,
+        "tone_words_normalized": 0,
+        "headings_case_normalized": 0,
         "parentheticals_removed": 0,
         "splits_stitched": 0,
         "split_samples": [],
     }
     term_counts: Counter = Counter()
     updated_files: dict[str, bytes] = {}
+    heading_anchor_updates: dict[tuple[str, str], str] = {}
 
     with zipfile.ZipFile(translated_path, "r") as zv:
         info = _load_opf_structure(zv)
@@ -921,6 +1294,7 @@ def apply_patches(
             needs_parse = (
                 sp in ticket_items_by_file
                 or normalize_typography
+                or normalize_heading_case
                 or stitch_splits
                 or dedup_parentheticals
                 or bool(compiled_term_rules)
@@ -935,10 +1309,21 @@ def apply_patches(
                 continue
             body = bodies[0]
             file_changed = False
+            vi_blocks_for_hdr = list(_iter_block_elements(body))
+            first_heading_el = next((b for b in vi_blocks_for_hdr if localname(b).lower() in ("h1", "h2", "h3")), None)
+            is_toc_doc = (sp == info["nav_path"]) or _is_inbook_toc_root(root)
+
+            def _record_heading_sync(h_el) -> None:
+                anc_id = _heading_anchor_id(h_el)
+                new_h_lbl = _plain_text(h_el)
+                if anc_id and new_h_lbl:
+                    heading_anchor_updates[(sp, anc_id)] = new_h_lbl
+                if h_el is first_heading_el and new_h_lbl:
+                    heading_anchor_updates[(sp, "")] = new_h_lbl
 
             # 1. Apply exact ticket paragraph patches FIRST (optimistic lock on original text)
             if sp in ticket_items_by_file:
-                vi_blocks = list(_iter_block_elements(body))
+                vi_blocks = vi_blocks_for_hdr
                 for item in ticket_items_by_file[sp]:
                     b_idx = item["block_index"]
                     if b_idx < 0 or b_idx >= len(vi_blocks):
@@ -963,13 +1348,27 @@ def apply_patches(
                         continue
                     stats["ticket_applied"] += 1
                     file_changed = True
+                    if localname(el).lower() in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                        _record_heading_sync(el)
 
-            # 2. Apply deterministic whole-book term rules
+            # 2. Apply deterministic whole-book term rules (and record modified headings for triple TOC sync)
             if compiled_term_rules:
                 for el in _iter_block_elements(body):
                     n = _apply_term_rules_to_block(el, compiled_term_rules, term_counts)
                     if n:
                         file_changed = True
+                        if not is_toc_doc and localname(el).lower() in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                            _record_heading_sync(el)
+
+            # 2b. Normalize Vietnamese heading sentence case (avoid English Mid-Sentence Title Case)
+            if normalize_heading_case and not is_toc_doc:
+                for el in _iter_block_elements(body):
+                    if localname(el).lower() in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                        hn = _normalize_heading_case_in_block(el)
+                        if hn:
+                            stats["headings_case_normalized"] += hn
+                            file_changed = True
+                            _record_heading_sync(el)
 
             # 3. Dedup repeated English parentheticals (keeping 1st occurrence book-wide)
             if dedup_parentheticals and dedup_targets:
@@ -989,28 +1388,37 @@ def apply_patches(
                     stats["split_samples"].extend(smps)
                     file_changed = True
 
-            # 5. Normalize micro-typography (curly quotes + single ellipsis char)
+            # 5. Normalize micro-typography (curly quotes, single ellipsis char, NFC & tone placement)
             if normalize_typography:
                 for el in _iter_block_elements(body):
                     q_n = _smart_quotes_in_block(el)
                     e_n = _normalize_ellipses_in_block(el)
+                    t_n = _normalize_nfc_and_tone_in_block(el, tone_style=tone_style)
                     if q_n:
                         stats["quotes_converted"] += q_n
                         file_changed = True
                     if e_n:
                         stats["ellipses_converted"] += e_n
                         file_changed = True
+                    if t_n:
+                        stats["tone_words_normalized"] += t_n
+                        file_changed = True
 
             if file_changed:
                 sanitize_xhtml_tree(root)
                 updated_files[sp] = _serialize_xhtml_doc(root, is_xml)
 
-        # 6. Apply TOC label edits inside toc.ncx (and sync nav.xhtml if present)
-        if toc_ticket_items and info["ncx_path"] and info["ncx_path"] in zv.namelist():
+        # 6. Triple-surface TOC sync: toc.ncx + nav.xhtml + in-book HTML TOC pages (e.g. "Mục lục")
+        anchor_sync_map: dict[tuple[str, str], str] = dict(heading_anchor_updates)
+        explicit_toc_indices: set[int] = set()
+        if info["ncx_path"] and info["ncx_path"] in zv.namelist() and (
+            toc_ticket_items or heading_anchor_updates or compiled_term_rules or normalize_heading_case
+        ):
+            ncx_dir = posixpath.dirname(info["ncx_path"])
             ncx_root = parse_xml_safe(zv.read(info["ncx_path"]))
             nav_points = ncx_root.xpath("//*[local-name()='navPoint']")
             ncx_changed = False
-            nav_sync_map: dict[str, str] = {}
+
             for titem in toc_ticket_items:
                 tidx = titem["toc_index"]
                 if tidx < 0 or tidx >= len(nav_points):
@@ -1024,23 +1432,94 @@ def apply_patches(
                 if not force_stale and _sha256_text(cur_lbl) != titem["before_sha256"]:
                     stats["toc_rejected"].append({"id": titem["id"], "reason": "stale_toc_sha256"})
                     continue
-                lbl_nodes[0].text = titem["vi_new"]
+                new_lbl = unicodedata.normalize("NFC", titem["vi_new"])
+                if tone_style in ("old", "new"):
+                    new_lbl, _ = normalize_tone_style(new_lbl, style=tone_style)
+                lbl_nodes[0].text = new_lbl
                 if titem.get("src"):
-                    nav_sync_map[titem["src"]] = titem["vi_new"]
+                    t_zip, t_frag = _split_zip_target(ncx_dir, titem["src"])
+                    if t_zip:
+                        anchor_sync_map[(t_zip, t_frag)] = new_lbl
+                explicit_toc_indices.add(tidx)
                 stats["toc_applied"] += 1
                 ncx_changed = True
+
+            for tidx, np_el in enumerate(nav_points):
+                if tidx in explicit_toc_indices:
+                    continue
+                src_nodes = np_el.xpath("./*[local-name()='content']/@src")
+                lbl_nodes = np_el.xpath("./*[local-name()='navLabel']/*[local-name()='text']")
+                if not src_nodes or not lbl_nodes:
+                    continue
+                key = _split_zip_target(ncx_dir, src_nodes[0])
+                orig_lbl = (lbl_nodes[0].text or "").strip()
+                new_lbl = heading_anchor_updates.get(key, orig_lbl)
+                # Apply term rules & heading sentence case uniformly to NCX labels as well
+                if compiled_term_rules and key not in heading_anchor_updates:
+                    for pat, rep, _skip_cit, label in compiled_term_rules:
+                        new_lbl, rn = pat.subn(rep, new_lbl)
+                        if rn:
+                            term_counts[f"toc:{label}"] += rn
+                if normalize_heading_case and key not in heading_anchor_updates:
+                    new_lbl = _normalize_vi_heading_case(new_lbl)
+                if normalize_typography and key not in heading_anchor_updates:
+                    new_lbl = unicodedata.normalize("NFC", new_lbl)
+                    if tone_style in ("old", "new"):
+                        new_lbl, _ = normalize_tone_style(new_lbl, style=tone_style)
+                if new_lbl != orig_lbl:
+                    lbl_nodes[0].text = new_lbl
+                    if key[0]:
+                        anchor_sync_map[key] = new_lbl
+                    stats["toc_links_synced"] += 1
+                    ncx_changed = True
+
             if ncx_changed:
                 updated_files[info["ncx_path"]] = etree.tostring(ncx_root, encoding="utf-8", xml_declaration=True, pretty_print=False)
-                if info["nav_path"] and info["nav_path"] in zv.namelist() and nav_sync_map:
-                    nav_root, nav_is_xml = _parse_xhtml_doc(zv.read(info["nav_path"]))
-                    nav_mod = False
-                    for a_el in nav_root.xpath("//*[local-name()='a']"):
-                        href = (a_el.get("href") or "").strip()
-                        if href in nav_sync_map and len(a_el) == 0:
-                            a_el.text = nav_sync_map[href]
-                            nav_mod = True
-                    if nav_mod:
-                        updated_files[info["nav_path"]] = _serialize_xhtml_doc(nav_root, nav_is_xml)
+
+        if anchor_sync_map:
+            toc_html_targets: list[str] = []
+            if info["nav_path"] and info["nav_path"] in zv.namelist():
+                toc_html_targets.append(info["nav_path"])
+            for sp in info["spine"]:
+                if sp in toc_html_targets or sp not in zv.namelist():
+                    continue
+                cand_raw = updated_files.get(sp, zv.read(sp))
+                cand_root, _ = _parse_xhtml_doc(cand_raw)
+                if _is_inbook_toc_root(cand_root):
+                    toc_html_targets.append(sp)
+
+            for toc_sp in toc_html_targets:
+                toc_dir = posixpath.dirname(toc_sp)
+                toc_raw = updated_files.get(toc_sp, zv.read(toc_sp))
+                toc_root, toc_is_xml = _parse_xhtml_doc(toc_raw)
+                toc_mod = False
+                if toc_sp == info["nav_path"]:
+                    a_candidates = []
+                    for nav_el in toc_root.xpath("//*[local-name()='nav']"):
+                        epub_type = (
+                            nav_el.get("{http://www.idpf.org/2007/ops}type")
+                            or nav_el.get("type")
+                            or ""
+                        ).lower()
+                        if nav_el.get("hidden") is not None or "landmarks" in epub_type or "page-list" in epub_type:
+                            continue
+                        if "toc" in epub_type or nav_el.get("role") == "doc-toc" or nav_el.get("id") == "toc":
+                            a_candidates.extend(nav_el.xpath(".//*[local-name()='a']"))
+                else:
+                    a_candidates = toc_root.xpath("//*[local-name()='a']")
+                for a_el in a_candidates:
+                    href = (a_el.get("href") or "").strip()
+                    if not href or href.startswith(("http://", "https://", "mailto:", "#")):
+                        continue
+                    key = _split_zip_target(toc_dir, href)
+                    if key in anchor_sync_map and len(a_el) == 0:
+                        new_lbl = anchor_sync_map[key]
+                        if (a_el.text or "").strip() != new_lbl:
+                            a_el.text = new_lbl
+                            stats["toc_links_synced"] += 1
+                            toc_mod = True
+                if toc_mod:
+                    updated_files[toc_sp] = _serialize_xhtml_doc(toc_root, toc_is_xml)
 
     stats["term_replacements"] = dict(term_counts)
 
@@ -1094,6 +1573,10 @@ def _collect_book_metrics(epub_path: str, source_path: str | None = None) -> dic
     curly_pairs = 0
     spaced_ellipses = 0
     mid_splits = 0
+    academic_stiffness_hits = 0
+    nominal_chains = 0
+    long_sentences_ge35w = 0
+    sentence_lengths: list[int] = []
     paren_counts: Counter = Counter()
 
     with zipfile.ZipFile(epub_path, "r") as zv:
@@ -1105,9 +1588,10 @@ def _collect_book_metrics(epub_path: str, source_path: str | None = None) -> dic
             bodies = root.xpath("//*[local-name()='body']")
             if not bodies:
                 continue
+            is_toc_doc = (sp == info["nav_path"]) or _is_inbook_toc_root(root)
             blocks = list(_iter_block_elements(bodies[0]))
             txts = [_plain_text(b) for b in blocks]
-            for i, txt in enumerate(txts):
+            for i, (b_el, txt) in enumerate(zip(blocks, txts)):
                 if not txt:
                     continue
                 straight_dq += txt.count('"')
@@ -1118,12 +1602,23 @@ def _collect_book_metrics(epub_path: str, source_path: str | None = None) -> dic
                         key = m.group(1).strip().lower()
                         if key not in DEFAULT_PAREN_SKIP:
                             paren_counts[key] += 1
+                    if not is_toc_doc and localname(b_el).lower() not in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                        for pat, _lbl in ACADEMIC_STIFFNESS_PATTERNS:
+                            academic_stiffness_hits += len(pat.findall(txt))
+                        nominal_chains += len(_NOMINAL_CHAIN_RE.findall(txt))
+                        for sent in re.split(r"[.!?…]+", txt):
+                            sw = len(sent.split())
+                            if sw >= 5:
+                                sentence_lengths.append(sw)
+                            if sw >= 35:
+                                long_sentences_ge35w += 1
                 if i + 1 < len(txts) and len(txt) >= 100 and not _is_citation_text(txt):
                     nxt = txts[i + 1]
                     if nxt and txt[-1] not in '.!?"\u201d\u2019)\u2026:;]' and not txt[-1].isdigit():
                         if nxt[0].islower() or nxt[0] in '("\u201c':
                             mid_splits += 1
 
+    avg_sentence_words = round(sum(sentence_lengths) / max(1, len(sentence_lengths)), 1) if sentence_lengths else 0.0
     return {
         "style_health": audit.get("summary", {}).get("style_health", {}),
         "p0_critical": audit.get("summary", {}).get("p0_critical", 0),
@@ -1132,6 +1627,12 @@ def _collect_book_metrics(epub_path: str, source_path: str | None = None) -> dic
         "curly_quote_pairs": curly_pairs,
         "spaced_ellipses": spaced_ellipses,
         "mid_sentence_splits": mid_splits,
+        "academic_stiffness_hits": academic_stiffness_hits,
+        "opaque_calque_hits": audit.get("summary", {}).get("style_health", {}).get("opaque_calque_hits", 0),
+        "heading_title_case_hits": audit.get("summary", {}).get("style_health", {}).get("heading_title_case_hits", 0),
+        "nominal_chains": nominal_chains,
+        "long_sentences_ge35w": long_sentences_ge35w,
+        "avg_sentence_words": avg_sentence_words,
         "repeated_parentheticals_ge3": {k: v for k, v in paren_counts.most_common(15) if v >= 3},
     }
 
@@ -1149,6 +1650,12 @@ def diff_report(before_epub: str, after_epub: str, source_path: str | None = Non
             "pronoun_calques": after["style_health"].get("generic_pronoun_calques", 0) - before["style_health"].get("generic_pronoun_calques", 0),
             "translationese_hits": after["style_health"].get("translationese_hits", 0) - before["style_health"].get("translationese_hits", 0),
             "ai_tell_hits": after["style_health"].get("ai_tell_hits", 0) - before["style_health"].get("ai_tell_hits", 0),
+            "academic_stiffness_hits": after["academic_stiffness_hits"] - before["academic_stiffness_hits"],
+            "opaque_calque_hits": after["opaque_calque_hits"] - before["opaque_calque_hits"],
+            "heading_title_case_hits": after["heading_title_case_hits"] - before["heading_title_case_hits"],
+            "nominal_chains": after["nominal_chains"] - before["nominal_chains"],
+            "long_sentences_ge35w": after["long_sentences_ge35w"] - before["long_sentences_ge35w"],
+            "avg_sentence_words": round(after["avg_sentence_words"] - before["avg_sentence_words"], 1),
             "p1_high": after["p1_high"] - before["p1_high"],
             "straight_double_quotes": after["straight_double_quotes"] - before["straight_double_quotes"],
             "curly_quote_pairs": after["curly_quote_pairs"] - before["curly_quote_pairs"],
@@ -1303,6 +1810,8 @@ def main():
     p_ext.add_argument("--include-toc", action="store_true", help="Also extract TOC entries for review.")
     p_ext.add_argument("--term-rules", default=None, help="Optional JSON terminology drift rules.")
     p_ext.add_argument("--all-blocks", action="store_true", help="Extract all blocks in selected chapters (not only flagged).")
+    p_ext.add_argument("--readability", action="store_true", help="Flag academic translationese, nominal density, long dense sentences, and mid-sentence Title Case.")
+    p_ext.add_argument("--focused-readability", action="store_true", help="Tighter Tier-2 readability filter: opaque calques, academic stiffness, heavy nominalizations (>=3 or abstract tính), very dense sentences, and Title Case headings.")
     p_ext.add_argument("--json", action="store_true", help="Output JSON summary.")
 
     p_spl = sub.add_parser("split", help="Split a ticket JSON into N balanced batch files.")
@@ -1327,6 +1836,7 @@ def main():
     p_app.add_argument("--output", default=None, help="Optional output path (defaults to in-place with backup).")
     p_app.add_argument("--backup-dir", default=None, help="Directory for .pre-patch backup copy.")
     p_app.add_argument("--normalize-typography", action="store_true", help="Convert straight quotes to curly quotes & spaced ellipses to '…'.")
+    p_app.add_argument("--normalize-heading-case", action="store_true", help="Normalize English Mid-Sentence Title Case in headings & TOC to Vietnamese sentence case.")
     p_app.add_argument("--stitch-splits", action="store_true", help="Safely rejoin mid-sentence split <p> blocks.")
     p_app.add_argument("--dedup-parentheticals", action="store_true", help="Keep first occurrence of repeated English parentheticals book-wide.")
     p_app.add_argument("--term-rules", default=None, help="Optional JSON regex rules for whole-book terminology unification.")
@@ -1356,6 +1866,8 @@ def main():
             include_toc=args.include_toc,
             term_rules_path=args.term_rules,
             all_blocks_in_chapters=args.all_blocks,
+            readability=args.readability,
+            focused_readability=args.focused_readability,
         )
         print(json.dumps(res, ensure_ascii=False, indent=2))
     elif args.cmd == "split":
@@ -1374,6 +1886,7 @@ def main():
             output_path=args.output,
             backup_dir=args.backup_dir,
             normalize_typography=args.normalize_typography,
+            normalize_heading_case=args.normalize_heading_case,
             stitch_splits=args.stitch_splits,
             dedup_parentheticals=args.dedup_parentheticals,
             term_rules_path=args.term_rules,

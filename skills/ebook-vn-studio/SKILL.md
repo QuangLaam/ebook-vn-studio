@@ -66,7 +66,7 @@ What it guarantees automatically:
 *(For specialized BABOK-style multi-column layouts, `python3 ~/ebook-vn-studio/kit/pdf_to_clean_epub.py` remains available as a deterministic PyMuPDF fallback.)*
 
 ### 0. Pre-Translation Glossary-First + Book Context Card Gate (Mandatory Before Translating)
-Generate a clean, longest-first `glossary.txt` + a 4-line `[BOOK CONTEXT]` voice/pronoun card and confirm Calibre is ready:
+Generate a clean, longest-first `glossary.txt`, review the top `concept_candidates` (~2-minute core concept lock to unpack coined/abstract/heading concepts into plain Vietnamese before translating) and `cultural_allusions` (4-rule Cultural-Subtext Layer covering both **Thinking/Philosophy** and **Business/CX** idioms & institutions — e.g., *Daily Mail*, *Monty Python*, *DMV*, *IRS*, *elephant in the room*, *dollars and sense*, *blinded by delight* — while strictly preserving intentional `keep_en_technical` terms like *CES, NPS, CSAT, Low Effort, Touchpoint, Pillar*), generate the `[BOOK CONTEXT]` voice/pronoun card (auto-detects `"thinking_philosophy"` for thinking/logic/philosophy titles or dense fallacy/philosopher markers), and confirm Calibre is ready:
 ```bash
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/extract_glossary.py -- \
   "<source_epub>" --domains auto --out "~/Library/Preferences/calibre/plugins/ebook-translator/glossary.txt" --json
@@ -74,7 +74,7 @@ Generate a clean, longest-first `glossary.txt` + a 4-line `[BOOK CONTEXT]` voice
   "<source_epub>" --apply-calibre --json
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/doctor_and_patch.py -- --check --json
 ```
-*(Never put short `< 6` char tokens, English chapter titles, or repeated `(English)` parenthetical tails into `glossary.txt` — Calibre's `Glossary.replace()` uses case-sensitive `str.replace()` without word boundaries. Add new reusable clean Vietnamese domain terms to `kit/assets/domain_glossary_vi.txt`, or run `sync_from_design_os_vi.py --json` whenever `design-os-vietnamese` updates its 14 domain packs.)*
+*(Never put short `< 6` char tokens, English chapter titles, or repeated `(English)` parenthetical tails into `glossary.txt` — Calibre's `Glossary.replace()` uses case-sensitive `str.replace()` without word boundaries. `extract_glossary.py --json` also emits `concept_candidates` (top 20 uncovered book-specific coined/abstract/heading terms with unpacking hints) without auto-freezing them untranslated. Add new reusable clean Vietnamese domain terms to `kit/assets/domain_glossary_vi.txt`, or run `sync_from_design_os_vi.py --json` whenever `design-os-vietnamese` updates its 14 domain packs.)*
 
 ### 1. Check or Re-Patch Calibre & Ebook Translator Plugin
 Run whenever the user updates Calibre/plugin, resets settings, or reports broken translation output:
@@ -125,7 +125,7 @@ Isolate ONLY high-risk chapters/paragraphs (suspected silent truncation, untrans
 ```
 
 ### 7. Selective Proofreading Patch Loop (Post-DeepSeek, Zero Re-Translation)
-Fix style hotspots, terminology drift, factual mistranslations, curly quotes, ellipses, repeated English parentheticals, and mid-sentence splits **directly on an already-translated EPUB without re-translating in Calibre**. See [references/selective-proofread-workflow.md](references/selective-proofread-workflow.md) and [templates/term-rules.template.json](templates/term-rules.template.json) for full checklist and guardrails:
+Fix style hotspots, terminology drift, factual mistranslations, curly quotes, ellipses, repeated English parentheticals, and mid-sentence splits **directly on an already-translated EPUB without re-translating in Calibre**. Both `patch_epub.py` and `audit_exceptions.py` automatically inspect **leaf `<td>`/`<th>` table cells** (without double-touching cells wrapping `<p>`), catching untranslated headers, OCR artifacts, and literal idioms hidden inside worksheets/tables. See [references/selective-proofread-workflow.md](references/selective-proofread-workflow.md) and [templates/term-rules.template.json](templates/term-rules.template.json) for full checklist and guardrails:
 ```bash
 # 1. Extract only flagged paragraphs (+ optional TOC) into workspace/patch-jobs/<slug>/ticket.json
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- extract \
@@ -148,4 +148,19 @@ Fix style hotspots, terminology drift, factual mistranslations, curly quotes, el
 # 4. Before/after proofreading scorecard
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- diff-report \
   --before "<backup_epub>" --after "<translated_epub>" --source "<source_epub>" --json
+```
+
+### 8. Downloaded Vietnamese Ebook Readability Polish Mode (No English Source)
+For already-translated Vietnamese EPUBs downloaded from the web that suffer from stiff academic word-for-word translationese, dense nominalizations, long multi-clause sentences, or residual OCR typos (no companion English `.epub` required):
+```bash
+# 1. Extract readability-flagged blocks (or --all-blocks across body chapters) + TOC
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- extract \
+  --translated "<downloaded_vi.epub>" --readability --include-toc \
+  --out "~/ebook-vn-studio/workspace/patch-jobs/<slug>/ticket.json" --json
+
+# 2. Split -> edit batches with locked series glossary -> merge --min-overlap 0.25 -> apply
+# Apply auto-normalizes NFC + tone placement (--tone-style old) and triple-syncs headings to toc.ncx, nav.xhtml, and in-book Mục lục
+/Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- apply \
+  --translated "<downloaded_vi.epub>" --ticket "<ticket_edited.json>" \
+  --normalize-typography --stitch-splits --dedup-parentheticals --tone-style old --json
 ```

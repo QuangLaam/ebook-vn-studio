@@ -38,6 +38,9 @@ BASE_RECOMMENDED_PROMPT = (
     "1. Natural Vietnamese fluency, voice & anti-AI-slop: Preserve the author's voice, tone, and rhythm. "
     "Inside the same paragraph, freely reorder clauses or split/merge sentences so the Vietnamese reads "
     "like a real Vietnamese editor wrote it—never stiff word-for-word English syntax or dangling clauses. "
+    "Unpack abstract English -ity/-ness/-tion noun chains into active Vietnamese verbs and clear cause-effect clauses "
+    "instead of stacking \"tính...\", \"sự...\", \"việc...\", \"của/trong/cho việc...\", \"một cách...\", or passive "
+    "\"được/bị ... bởi\". "
     "Avoid overusing robotic AI clichés (\"không chỉ... mà còn...\", \"điều đáng chú ý là\", \"về bản chất\", "
     "\"đóng vai trò then chốt\", mechanical rule-of-three padding, or uniform sentence lengths) unless the "
     "source truly calls for them. In non-fiction, translate generic \"he/she\" into natural Vietnamese "
@@ -53,12 +56,17 @@ BASE_RECOMMENDED_PROMPT = (
     "Output the EXACT same number of \\n\\n-separated paragraphs in 1-to-1 order—even if a sentence is split "
     "mid-way across two paragraphs, translate each part in its own paragraph and NEVER merge two "
     "\\n\\n-separated paragraphs into one.\n"
-    "6. Terminology & wordplay fidelity: Strictly follow any Terminology Policy in [BOOK CONTEXT]—if it "
+    "6. Terminology, semantic unpacking & wordplay fidelity: Strictly follow any Terminology Policy in [BOOK CONTEXT]—if it "
     "directs Keep-English for technical terms, frameworks, or practices, keep those English terms verbatim "
     "while translating surrounding prose naturally. Never translate established academic, logic, or technical "
-    "idioms word-for-word; add the original English term in parentheses only when helpful on first mention—never "
-    "repeat it mechanically on every occurrence. For English wordplay, riddles, or captions referencing English "
-    "text inside images, keep the original English phrase in parentheses alongside its natural Vietnamese meaning.\n"
+    "idioms word-for-word, and apply semantic unpacking to coined concepts, metaphors, or cross-disciplinary terms "
+    "instead of creating opaque Sino-Vietnamese or literal compounds (e.g., never render \"lateral reasoning\" as "
+    "\"suy luận bên\", \"moral governor\" as \"thống đốc đạo đức\", or split \"antifragile\" across competing literal variants). "
+    "Express their real functional meaning in clear Vietnamese (with a concise clarifying gloss or original English term in "
+    "parentheses only when helpful on first mention—never repeat it mechanically on every occurrence), lock ONE consistent "
+    "Vietnamese term across TOC and chapters, and use natural Vietnamese sentence case in headings (never English Mid-Sentence "
+    "Title Case). For English wordplay, riddles, or captions referencing English text inside images, keep the original "
+    "English phrase in parentheses alongside its natural Vietnamese meaning.\n"
     "7. Editorial punctuation, tone marks & emphasis: Use em-dash (—) for clause breaks or dialogue, "
     "unspaced en-dash (–) for numeric or year ranges (e.g., 1990–2000), single spaces after sentence punctuation, "
     "and traditional Vietnamese tone placement (hòa, hóa, khỏe, thủy, tùy, ngụy) consistently. "
@@ -181,8 +189,10 @@ def check_plugin_config() -> dict:
         issues.append("request_timeout < 120")
     if "<slang>" not in prompt or "<tlang>" not in prompt:
         issues.append("prompt missing <slang> or <tlang>")
-    if "Terminology & wordplay fidelity" not in prompt:
+    if "Terminology" not in prompt or "wordplay fidelity" not in prompt:
         issues.append("prompt missing Rule 6 (Terminology & wordplay fidelity)")
+    if "semantic unpacking" not in prompt:
+        issues.append("prompt missing Rule 6 semantic unpacking directive")
     if "split/merge sentences" not in prompt:
         issues.append("prompt missing v2.1 sentence-level flexibility rule (Rule 1)")
     if "anti-AI-slop" not in prompt:

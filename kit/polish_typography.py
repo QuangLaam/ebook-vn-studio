@@ -349,6 +349,36 @@ def strip_incomplete_font_faces(
     return out, stripped
 
 
+def strip_dangling_css_urls(
+    css_text: str,
+    css_path: str,
+    epub_namelist: set[str],
+) -> tuple[str, int]:
+    """Remove CSS declarations referencing local url(...) resources missing from the EPUB archive."""
+    if not css_text or "url(" not in css_text.lower():
+        return css_text, 0
+    css_dir = posixpath.dirname(css_path) if css_path else ""
+    removed = 0
+    decl_re = re.compile(
+        r"(?P<decl>[a-zA-Z\-]+\s*:\s*[^;{}]*?url\(\s*['\"]?(?P<ref>[^)'\"]+)['\"]?\s*\)[^;{}]*?;?)",
+        flags=re.IGNORECASE,
+    )
+
+    def _repl(match: re.Match) -> str:
+        nonlocal removed
+        ref = match.group("ref").strip().split("#", 1)[0].split("?", 1)[0]
+        if not ref or ref.startswith(("data:", "http://", "https://", "#")):
+            return match.group("decl")
+        resolved = posixpath.normpath(posixpath.join(css_dir, ref)) if css_dir else posixpath.normpath(ref)
+        if resolved not in epub_namelist:
+            removed += 1
+            return ""
+        return match.group("decl")
+
+    out = decl_re.sub(_repl, css_text)
+    return out, removed
+
+
 def inner_xml(el) -> str:
     parts = [escape(el.text or "")]
     for ch in el:
@@ -1413,6 +1443,92 @@ def _merge_element_into(dst, src, sep: str = " ") -> None:
         dst.append(sub)
 
 
+def heal_malformed_list_nesting(body) -> int:
+    """Repair invalid HTML/EPUB3 list nesting (orphan <li> outside ul/ol, nested ul/ol or <p> directly inside ul/ol)."""
+    fixes = 0
+    inline_heading_parents = frozenset({"h1", "h2", "h3", "h4", "h5", "h6", "p", "span", "em", "strong", "a", "b", "i"})
+
+    # Pass A: Orphan <li> elements outside <ul>/<ol>/<menu>
+    for el in list(body.iter()):
+        if not isinstance(el.tag, str) or localname(el).lower() != "li":
+            continue
+        parent = el.getparent()
+        if parent is None or not isinstance(parent.tag, str):
+            continue
+        ptag = localname(parent).lower()
+        if ptag in ("ul", "ol", "menu"):
+            continue
+        if ptag in inline_heading_parents:
+            el.tag = f"{{{XHTML_NS}}}span"
+            prev = el.getprevious()
+            needs_space = (prev is not None) or bool((parent.text or "").strip())
+            if needs_space:
+                if prev is not None and not (prev.tail or "").endswith((" ", "\t", "\n", "\u00a0")):
+                    prev.tail = (prev.tail or "") + " "
+                elif prev is None and (parent.text or "") and not parent.text.endswith((" ", "\t", "\n", "\u00a0")):
+                    parent.text = parent.text + " "
+            fixes += 1
+        else:
+            # Wrap consecutive orphan <li> siblings into a <ul>
+            if el.getparent() is not parent:
+                continue
+            idx = list(parent).index(el)
+            ul = etree.Element(f"{{{XHTML_NS}}}ul")
+            parent.insert(idx, ul)
+            while idx + 1 < len(parent):
+                sib = parent[idx + 1]
+                if isinstance(sib.tag, str) and localname(sib).lower() == "li":
+                    parent.remove(sib)
+                    ul.append(sib)
+                    fixes += 1
+                else:
+                    break
+
+    # Pass B: Invalid direct children inside <ul>/<ol> (bottom-up so nested fixes cascade cleanly)
+    all_lists = [e for e in body.iter() if isinstance(e.tag, str) and localname(e).lower() in ("ul", "ol")]
+    for lst in reversed(all_lists):
+        children = list(lst)
+        i = 0
+        while i < len(children):
+            ch = children[i]
+            if not isinstance(ch.tag, str):
+                i += 1
+                continue
+            ctag = localname(ch).lower()
+            if ctag in ("li", "script", "template"):
+                i += 1
+                continue
+            if ctag in ("ul", "ol"):
+                prev_li = None
+                for k in range(i - 1, -1, -1):
+                    if isinstance(children[k].tag, str) and localname(children[k]).lower() == "li":
+                        prev_li = children[k]
+                        break
+                if prev_li is not None:
+                    lst.remove(ch)
+                    prev_li.append(ch)
+                    children.pop(i)
+                    fixes += 1
+                    continue
+                # No preceding <li>: unwrap child elements into lst cleanly
+                sub_items = [sub for sub in list(ch) if isinstance(sub.tag, str)]
+                insert_pos = list(lst).index(ch)
+                for offset, sub in enumerate(sub_items):
+                    ch.remove(sub)
+                    if localname(sub).lower() not in ("li", "script", "template"):
+                        sub.tag = f"{{{XHTML_NS}}}li"
+                    lst.insert(insert_pos + offset, sub)
+                lst.remove(ch)
+                children = list(lst)
+                fixes += 1
+                continue
+            # Other block directly inside <ul>/<ol> (e.g. <p>): convert to <li>
+            ch.tag = f"{{{XHTML_NS}}}li"
+            fixes += 1
+            i += 1
+    return fixes
+
+
 def heal_ocr_list_structures(body) -> dict:
     """Repair Docling/PDF-OCR broken list sequences:
     1. Merge mid-sentence lowercase <li> continuations (and lowercase <p> immediately following a list).
@@ -1996,6 +2112,7 @@ def polish_epub(
     profile: str = "auto",
     source_path: str | None = None,
     tone_style: str = DEFAULT_TONE_STYLE,
+    is_bilingual: bool | None = None,
 ) -> dict:
     tmp_path = epub_path + ".polish.tmp"
     summary = {
@@ -2148,6 +2265,7 @@ def polish_epub(
                 summary["dropcaps_healed"] += heal_split_dropcap_spaces(body)
                 summary["split_paragraphs_merged"] += merge_split_headings(body)
                 summary["split_paragraphs_merged"] += rejoin_ellipsis_splits(body)
+                summary["lists_split"] += heal_malformed_list_nesting(body)
                 lst_stats = heal_ocr_list_structures(body)
                 summary["lists_split"] += (
                     lst_stats["li_merged"]
@@ -2158,7 +2276,7 @@ def polish_epub(
                 summary["icon_legend_unstacked"] += unstack_icon_legend_strips(zin, name, body, extra_files)
                 summary["small_icons_styled"] += tag_small_icon_figures(zin, name, body)
 
-            micro = polish_vi_microtypography(root, tone_style=tone_style)
+            micro = polish_vi_microtypography(root, is_bilingual=is_bilingual, tone_style=tone_style)
             for k, v in micro.items():
                 summary["micro_typography"][k] += v
 
@@ -2185,20 +2303,43 @@ def polish_epub(
                     cleaned_css, bad_font_basenames, css_path=name, epub_namelist=set(namelist)
                 )
                 summary["incomplete_font_faces_stripped"] += ff_stripped
+                cleaned_css, dangling_removed = strip_dangling_css_urls(
+                    cleaned_css, css_path=name, epub_namelist=set(namelist)
+                )
+                summary["css_ast_stats"]["traps_cleaned"] += dangling_removed
                 updated[name] = cleaned_css.encode("utf-8")
 
         updated[foundation_css_path] = editorial_css.encode("utf-8")
 
-        # Register design101-foundation.css and any newly sliced icon PNGs inside the OPF manifest
+        # Register design101-foundation.css, EPUB 3.x svg properties, and sliced icon PNGs inside the OPF manifest
         if opf_path and opf_path in namelist:
             opf_bytes = zin.read(opf_path)
             opf_bytes, opf_mod = ensure_foundation_in_opf(opf_bytes, opf_path, foundation_css_path)
-            if extra_files:
-                opf_ns = "http://www.idpf.org/2007/opf"
-                opf_dir = posixpath.dirname(opf_path)
-                opf_root = parse_xml_safe(opf_bytes)
-                manifest_el = opf_root.find(f"{{{opf_ns}}}manifest")
-                if manifest_el is not None:
+            opf_ns = "http://www.idpf.org/2007/opf"
+            opf_dir = posixpath.dirname(opf_path)
+            opf_root = parse_xml_safe(opf_bytes)
+            opf_tree_mod = False
+            manifest_el = opf_root.find(f"{{{opf_ns}}}manifest")
+            if manifest_el is not None:
+                if (opf_root.get("version") or "").strip().startswith("3"):
+                    svg_docs = {
+                        hname
+                        for hname, hroot in parsed_html.items()
+                        if any(isinstance(e.tag, str) and localname(e).lower() == "svg" for e in hroot.iter())
+                    }
+                    if svg_docs:
+                        for it in manifest_el:
+                            if not isinstance(it.tag, str) or localname(it).lower() != "item":
+                                continue
+                            href = (it.get("href") or "").strip()
+                            norm_h = posixpath.normpath(posixpath.join(opf_dir, href)) if opf_dir else posixpath.normpath(href)
+                            if norm_h in svg_docs:
+                                props = (it.get("properties") or "").split()
+                                if "svg" not in props:
+                                    props.append("svg")
+                                    it.set("properties", " ".join(props))
+                                    opf_tree_mod = True
+                if extra_files:
                     existing_hrefs = {it.get("href") for it in manifest_el}
                     existing_ids = {it.get("id") for it in manifest_el}
                     for e_idx, new_zip_path in enumerate(sorted(extra_files.keys()), start=1):
@@ -2214,8 +2355,10 @@ def polish_epub(
                         it.set("id", item_id)
                         it.set("href", rel_href)
                         it.set("media-type", "image/png")
-                    opf_bytes = etree.tostring(opf_root, encoding="utf-8", xml_declaration=True, pretty_print=True)
-                    opf_mod = True
+                        opf_tree_mod = True
+            if opf_tree_mod:
+                opf_bytes = etree.tostring(opf_root, encoding="utf-8", xml_declaration=True, pretty_print=True)
+                opf_mod = True
             if opf_mod:
                 updated[opf_path] = opf_bytes
 

@@ -456,8 +456,9 @@ def optimize_image_for_eink(img_bytes: bytes, zpath: str, max_side: int = MAX_EI
             return img_bytes, stats
 
         buf = io.BytesIO()
-        if orig_fmt == "JPEG" and not stats["contrast_rescued"]:
-            im_work.save(buf, format="JPEG", quality=88, optimize=True)
+        if orig_fmt == "JPEG":
+            im_out = im_work.convert("L") if stats["contrast_rescued"] else im_work
+            im_out.save(buf, format="JPEG", quality=(90 if stats["contrast_rescued"] else 88), optimize=True)
         else:
             # Keep lossless PNG for diagrams & rescued graphics (sharp text edges, zero ringing)
             im_out = im_work.convert("L") if stats["contrast_rescued"] else im_work

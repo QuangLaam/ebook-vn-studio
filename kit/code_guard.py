@@ -43,11 +43,15 @@ _CODE_LINE_PATTERNS = (
 )
 
 _BIBLIO_PATTERNS = (
-    re.compile(r"^[A-Z][a-zA-Z’'-]+,\s+[A-Z]\.(?:\s*[A-Z]\.)?.*\(\d{4}[a-z]?\)"),
-    re.compile(r"\b(?:ISBN|ISSN|DOI|doi\.org|University\s+Press|Publishing|Publishers|Ed\.|Eds\.|Vol\.|pp\.\s*\d+)\b"),
+    re.compile(r"^(?:\d{1,3}\.\s+)?[A-Z][a-zA-Z’'.-]+,\s+[A-Z]\.(?:\s*[A-Z]\.)?.*\(\d{4}(?:[/\-]\d{2,4})?[a-z]?\)"),
+    re.compile(r"\b(?:ISBN|ISSN|DOI|doi\.org|University\s+(?:of\s+[A-Z][A-Za-z\s]+\s+)?Press|Publishing|Publishers|Harper\s+(?:and|&)\s+Row|Random\s+House|Foreign\s+Affairs|Ed\.|Eds\.|Vol\.|pp\.\s*\d+)\b"),
     re.compile(r"\(\d{4}\)\.\s+[A-Z][^.]+\.\s+[A-Z]"),
     # Numbered endnote citations: "4. Eric M. Jackson, The PayPal Wars: ..." or '12. Author, “Title”' or "27. site.com/path"
     re.compile(r"^\d{1,3}\.\s+(?:(?:[A-Z][A-Za-z’'.-]+\s*){1,4},\s*(?:[“\"][^”\"]+[”\"]|[A-Z][^,]+:)|[“\"][A-Z][^”\"]+[”\"]|[a-z0-9.-]+\.(?:com|org|edu|net|io)/\S+)"),
+    # Numbered author-title-journal entries without quotes (e.g. "5. Schlesinger, A. Origins of the cold war. Foreign Affairs, ...")
+    re.compile(r"^\d{1,3}\.\s+[A-Z][a-zA-Z’'.-]+,\s+[A-Z]\.(?:\s*[A-Z]\.)?\s+[A-Z][^.]+\.\s+[A-Z]"),
+    # Front-matter English copyright notices
+    re.compile(r"(?:Copyright\s*©|All\s+rights\s+reserved|\bFirst\s+Edition\b)", re.I),
     # ALL-CAPS mathematical/business formula lines (e.g. "VIRALITY = PAYLOAD × CONVERSION RATE × FREQUENCY")
     re.compile(r"^[(\s]*[A-Z0-9][A-Z0-9\s+()/&-]+[×=][A-Z0-9\s×=+()/&-]+$"),
 )

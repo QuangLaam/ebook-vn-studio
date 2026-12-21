@@ -43,6 +43,7 @@ def run_pipeline(
             profile=profile,
             source_path=source_path,
             tone_style=tone_style,
+            is_bilingual=(mode == "bilingual"),
         )
         toc_res = inspect_and_repair_toc(candidate_path, repair_broken_anchors=True, source_path=source_path)
         gate_tone = tone_style if tone_style in ("old", "new") else "old"
