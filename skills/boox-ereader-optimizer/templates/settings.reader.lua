@@ -39,7 +39,7 @@ return {
     ["language"] = "vi",
     ["lastdir"] = "/storage/emulated/0/Books",
     ["quickstart_shown_version"] = 202607010000,
-    ["show_bottom_menu"] = false,
+    ["show_bottom_menu"] = true,
     ["start_with"] = "filemanager",
     ["translator_from_auto_detect"] = true,
     ["translator_to_language"] = "vi",

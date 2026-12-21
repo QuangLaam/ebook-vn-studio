@@ -2,11 +2,13 @@
   "profile": "boox-go6-default",
   "os_boundary": {
     "top_left_reserved_height_px": 83,
-    "note": "Mép sát đỉnh trên-trái (~83px / ~1cm) do Boox OS giữ cho bảng Thông báo. Menu KOReader đã dời hẳn xuống vùng giữa trang (vuốt xuống ở giữa trang) để không bao giờ kéo nhầm thông báo. Mép trên-phải giữ nguyên cho Menu máy Boox (Wi-Fi, Bluetooth, đèn nền, E-Ink)."
+    "bottom_reserved_height_px": 78,
+    "note": "Mép sát đỉnh trên-trái (~83px / ~1cm) do Boox OS giữ cho bảng Thông báo; mép trên-phải giữ cho Menu máy Boox (Wi-Fi, Bluetooth, đèn nền, E-Ink). Toàn bộ mép đáy (~78px khi vuốt, riêng góc dưới-phải x=715..1044 là nút Quay lại hệ thống của Boox OS) phải để trống cho Boox — cả Menu KOReader và bảng Cỡ chữ (AA) đều dời gọn vào vùng giữa trang."
   },
   "koreader_settings": {
     "activate_menu": "swipe",
-    "show_bottom_menu": false,
+    "show_bottom_menu": true,
+    "config_panel_index": 4,
     "back_in_reader": "default",
     "back_to_exit": "always",
     "default_highlight_action": "highlight",

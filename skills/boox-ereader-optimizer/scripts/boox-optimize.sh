@@ -860,12 +860,14 @@ run_verify_ux() {
   sleep 3.5
   _grab_png "00_clean"
 
-  # 1. Vuốt xuống ở vùng giữa trang (tránh hoàn toàn mép thông báo Boox) -> mở Menu KOReader
+  # 1. Vuốt xuống ở vùng giữa trang (tránh hoàn toàn mép thông báo Boox) -> mở Menu KOReader (+ thanh AA dưới)
   adb shell "input swipe $((w * 50 / 100)) $((h * 30 / 100)) $((w * 50 / 100)) $((h * 58 / 100)) 250"
   sleep 1.1
   _grab_png "01_center_menu"
-  adb shell "input tap $((w * 50 / 100)) $((h * 90 / 100))"
+  adb shell "input tap $((w * 50 / 100)) $((h * 78 / 100))"
   sleep 0.7
+  adb shell "input tap $((w * 50 / 100)) $((h * 20 / 100))"
+  sleep 0.5
 
   # 2. Vuốt xuống sát mép trên-phải -> mở Menu máy Boox (Wi-Fi...)
   adb shell "input swipe $((w * 80 / 100)) 10 $((w * 80 / 100)) $((h * 32 / 100)) 250"
@@ -876,12 +878,19 @@ run_verify_ux() {
   adb shell "cmd statusbar collapse >/dev/null 2>&1 || true"
   sleep 0.8
 
-  # 3. Vuốt lên dưới-phải -> mở bảng Cỡ chữ AA
-  adb shell "input swipe $((w * 78 / 100)) $((h * 88 / 100)) $((w * 78 / 100)) $((h * 62 / 100)) 250"
+  # 3. Vuốt lên ở vùng giữa trang -> mở bảng Cỡ chữ AA (tránh hoàn toàn mép dưới-phải BACK của Boox)
+  adb shell "input swipe $((w * 50 / 100)) $((h * 70 / 100)) $((w * 50 / 100)) $((h * 40 / 100)) 250"
   sleep 1.1
-  _grab_png "03_bottom_right_font"
+  _grab_png "03_center_font"
   adb shell "input tap $((w * 50 / 100)) $((h * 20 / 100))"
   sleep 0.7
+
+  # 3b. Vuốt lên ngay trên góc dưới-phải -> không được bật menu cỡ chữ KOReader (nhường hẳn cho Boox BACK)
+  adb shell "input swipe $((w * 78 / 100)) $((h * 88 / 100)) $((w * 78 / 100)) $((h * 64 / 100)) 250"
+  sleep 0.9
+  _grab_png "03b_bottom_right_free"
+  adb shell "input tap $((w * 50 / 100)) $((h * 20 / 100))" >/dev/null 2>&1 || true
+  sleep 0.5
 
   # 4. Chạm góc dưới-trái / dưới-phải -> luôn lật trang, không bật nhầm menu
   adb shell "input tap $((w * 10 / 100)) $((h * 90 / 100))"
@@ -1080,11 +1089,14 @@ for k, v in expected.items():
     if got_s != exp_s:
         mismatches[k] = {"expected": exp_s, "actual": got_s}
 
+expect_both_menus = bool(expected.get("show_bottom_menu"))
 cm_top = diff_pct(p("00_clean"), p("01_center_menu"), 0.0, 0.45)
 cm_bot = diff_pct(p("00_clean"), p("01_center_menu"), 0.80, 0.96)
 tr_diff = diff_pct(p("00_clean"), p("02_top_right_boox"), 0.0, 0.80)
-br_bot = diff_pct(p("00_clean"), p("03_bottom_right_font"), 0.72, 0.98)
-br_top = diff_pct(p("00_clean"), p("03_bottom_right_font"), 0.0, 0.40)
+cf_bot = diff_pct(p("00_clean"), p("03_center_font"), 0.72, 0.98)
+cf_top = diff_pct(p("00_clean"), p("03_center_font"), 0.0, 0.40)
+br_free_bot = diff_pct(p("00_clean"), p("03b_bottom_right_free"), 0.72, 0.98)
+br_free_top = diff_pct(p("00_clean"), p("03b_bottom_right_free"), 0.0, 0.40)
 c_prev = diff_pct(p("00_clean"), p("04a_corner_prev"), 0.05, 0.90)
 c_back = diff_pct(p("00_clean"), p("04b_corner_back"), 0.05, 0.90)
 hl_s = diff_pct(p("04b_corner_back"), p("05_short_highlight"), 0.10, 0.82)
@@ -1096,11 +1108,15 @@ m_exp = re.search(r"expandedHeight=([0-9]+)", sysui_tr or "")
 if m_exp and int(m_exp.group(1)) > 0:
     tr_expanded = True
 
+cm_ok = (cm_top > 5.0 and cm_bot > 5.0) if expect_both_menus else (cm_top > 5.0 and cm_bot < 2.0)
+cm_name = "center_menu_both" if expect_both_menus else "center_menu_only"
+
 results = [
     ("preset_keys", len(mismatches) == 0, f"mismatches={mismatches}"),
-    ("center_menu_only", cm_top > 5.0 and cm_bot < 2.0, f"top_diff={cm_top}% bot_diff={cm_bot}%"),
+    (cm_name, cm_ok, f"top_diff={cm_top}% bot_diff={cm_bot}%"),
     ("top_right_boox_cc", tr_diff > 5.0 and tr_expanded, f"diff={tr_diff}% {sysui_tr}"),
-    ("bottom_right_font_only", br_bot > 5.0 and br_top < 2.0, f"bot_diff={br_bot}% top_diff={br_top}%"),
+    ("center_font_only", cf_bot > 5.0 and cf_top < 2.0, f"bot_diff={cf_bot}% top_diff={cf_top}%"),
+    ("bottom_right_no_font", br_free_bot < 2.0 and br_free_top < 2.0, f"bot_diff={br_free_bot}% top_diff={br_free_top}%"),
     ("corner_taps_turn_page", c_prev > 3.0 and c_back < 1.0, f"prev_diff={c_prev}% return_diff={c_back}%"),
     ("short_highlight_saved", 0.3 < hl_s < 18.0, f"diff={hl_s}%"),
     ("slow_highlight_saved", 0.3 < hl_slow_delta < 18.0, f"delta={hl_slow_delta}%"),

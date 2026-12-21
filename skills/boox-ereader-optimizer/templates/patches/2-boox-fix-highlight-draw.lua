@@ -5,10 +5,16 @@
 --      buttons 3 (▒☓◁) and 4 (▒▒▷) instead of skipping punctuation on word-boundary steps.
 --   3. Long-pressing button 1 (◁▒▒) extends to start of sentence (or previous sentence if already there);
 --      long-pressing button 4 (▒▒▷) extends to end of sentence (or next sentence if already there).
+--   4. Prevents ConfigDialog from immediately self-closing on the trailing `swipe` event of the
+--      very same downward swipe that opened both Top Menu + Bottom AA Menu (show_bottom_menu = true).
+--   5. Falls back to global `config_panel_index` (e.g. 4 = AA) when a book has no saved panel index.
 local Blitbuffer = require("ffi/blitbuffer")
 local ButtonDialog = require("ui/widget/buttondialog")
+local ConfigDialog = require("ui/widget/configdialog")
 local Event = require("ui/event")
+local ReaderConfig = require("apps/reader/modules/readerconfig")
 local ReaderHighlight = require("apps/reader/modules/readerhighlight")
+local ReaderMenu = require("apps/reader/modules/readermenu")
 local ReaderView = require("apps/reader/modules/readerview")
 local UIManager = require("ui/uimanager")
 local util = require("util")
@@ -490,6 +496,47 @@ if not ReaderHighlight._boox_hold_sentence_patched then
         ButtonDialog.new = orig_bd_new
         if not ok then
             error(err)
+        end
+    end
+end
+
+if not ReaderMenu._boox_dual_menu_swipe_patched then
+    ReaderMenu._boox_dual_menu_swipe_patched = true
+    local orig_onSwipeShowMenu = ReaderMenu.onSwipeShowMenu
+    local orig_onSwipeCloseMenu = ConfigDialog.onSwipeCloseMenu
+
+    function ReaderMenu:onSwipeShowMenu(ges)
+        local ret = orig_onSwipeShowMenu(self, ges)
+        if ret and G_reader_settings and G_reader_settings:nilOrTrue("show_bottom_menu")
+            and self.ui and self.ui.config and self.ui.config.config_dialog then
+            local cd = self.ui.config.config_dialog
+            cd._boox_just_opened = true
+            UIManager:scheduleIn(0.6, function()
+                cd._boox_just_opened = nil
+            end)
+        end
+        return ret
+    end
+
+    function ConfigDialog:onSwipeCloseMenu(arg, ges_ev)
+        if self._boox_just_opened and ges_ev and ges_ev.direction == "south" then
+            return true
+        end
+        return orig_onSwipeCloseMenu(self, arg, ges_ev)
+    end
+end
+
+if not ReaderConfig._boox_default_panel_patched then
+    ReaderConfig._boox_default_panel_patched = true
+    local orig_onReadSettings = ReaderConfig.onReadSettings
+
+    function ReaderConfig:onReadSettings(config)
+        orig_onReadSettings(self, config)
+        if not config:readSetting("config_panel_index") then
+            local global_idx = G_reader_settings and G_reader_settings:readSetting("config_panel_index")
+            if type(global_idx) == "number" and self.options then
+                self.last_panel_index = math.max(1, math.min(global_idx, #self.options))
+            end
         end
     end
 end
