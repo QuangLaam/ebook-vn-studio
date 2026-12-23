@@ -69,12 +69,13 @@ What it guarantees automatically:
 Generate a clean, longest-first `glossary.txt`, review the top `concept_candidates` (~2-minute core concept lock to unpack coined/abstract/heading concepts into plain Vietnamese before translating) and `cultural_allusions` (4-rule Cultural-Subtext Layer covering both **Thinking/Philosophy** and **Business/CX** idioms & institutions — e.g., *Daily Mail*, *Monty Python*, *DMV*, *IRS*, *elephant in the room*, *dollars and sense*, *blinded by delight* — while strictly preserving intentional `keep_en_technical` terms like *CES, NPS, CSAT, Low Effort, Touchpoint, Pillar*), generate the `[BOOK CONTEXT]` voice/pronoun card (auto-detects `"thinking_philosophy"` for thinking/logic/philosophy titles or dense fallacy/philosopher markers), and confirm Calibre is ready:
 ```bash
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/extract_glossary.py -- \
-  "<source_epub>" --domains auto --out "~/Library/Preferences/calibre/plugins/ebook-translator/glossary.txt" --json
+  "<source_epub>" --domains auto --out "~/Library/Preferences/calibre/plugins/ebook-translator/glossary.txt" \
+  [--cards-out "~/ebook-vn-studio/workspace/patch-jobs/<slug>/concept_cards.json"] --json
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/book_profile.py -- \
-  "<source_epub>" --apply-calibre --json
+  "<source_epub>" [--concept-cards "~/ebook-vn-studio/workspace/patch-jobs/<slug>/concept_cards.json"] --apply-calibre --json
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/doctor_and_patch.py -- --check --json
 ```
-*(Never put short `< 6` char tokens, English chapter titles, or repeated `(English)` parenthetical tails into `glossary.txt` — Calibre's `Glossary.replace()` uses case-sensitive `str.replace()` without word boundaries. `extract_glossary.py --json` also emits `concept_candidates` (top 20 uncovered book-specific coined/abstract/heading terms with unpacking hints) without auto-freezing them untranslated. Add new reusable clean Vietnamese domain terms to `kit/assets/domain_glossary_vi.txt`, or run `sync_from_design_os_vi.py --json` whenever `design-os-vietnamese` updates its 14 domain packs.)*
+*(Never put short `< 6` char tokens, English chapter titles, or repeated `(English)` parenthetical tails into `glossary.txt` — Calibre's `Glossary.replace()` uses case-sensitive `str.replace()` without word boundaries. `extract_glossary.py --json` emits `concept_candidates` and `--cards-out` writes draft concept-boundary cards defaulting to `"status": "unverified"`, `"glossary_safe": false`, and `"global_scope": false`; unverified cards are 100% refused everywhere, chunk-scoped `"approved"` cards attach only to matching ticket blocks, and global `[BOOK CONTEXT]` accepts only `"approved"` cards explicitly marked `"global_scope": true` formatted via a strict lexical allowlist (`term -> recommended_vi`). Add new reusable clean Vietnamese domain terms to `kit/assets/domain_glossary_vi.txt`, or run `sync_from_design_os_vi.py --json` whenever `design-os-vietnamese` updates its 14 domain packs.)*
 
 ### 1. Check or Re-Patch Calibre & Ebook Translator Plugin
 Run whenever the user updates Calibre/plugin, resets settings, or reports broken translation output:
@@ -127,19 +128,22 @@ Isolate ONLY high-risk chapters/paragraphs (suspected silent truncation, untrans
 ### 7. Selective Proofreading Patch Loop (Post-DeepSeek, Zero Re-Translation)
 Fix style hotspots, terminology drift, factual mistranslations, curly quotes, ellipses, repeated English parentheticals, and mid-sentence splits **directly on an already-translated EPUB without re-translating in Calibre**. Both `patch_epub.py` and `audit_exceptions.py` automatically inspect **leaf `<td>`/`<th>` table cells** (without double-touching cells wrapping `<p>`), catching untranslated headers, OCR artifacts, and literal idioms hidden inside worksheets/tables. See [references/selective-proofread-workflow.md](references/selective-proofread-workflow.md) and [templates/term-rules.template.json](templates/term-rules.template.json) for full checklist and guardrails:
 ```bash
-# 1. Extract only flagged paragraphs (+ optional TOC) into workspace/patch-jobs/<slug>/ticket.json
+# 1. Extract only flagged paragraphs (+ 100% block funnel_summary & optional approved concept cards) into ticket.json
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- extract \
   --translated "<translated_epub>" --source "<source_epub>" --hotspot-top 5 --include-toc \
+  [--concept-cards "~/ebook-vn-studio/workspace/patch-jobs/<slug>/concept_cards.json"] \
   --out "~/ebook-vn-studio/workspace/patch-jobs/<slug>/ticket.json" --json
 
-# 2. Optional: split large tickets into balanced parallel editing batches & merge with strict QA/overlap guards
+# 2. Optional: split large tickets into balanced parallel editing batches & merge with strict QA/overlap/regression guards
+#    (blocks new AI-tells, chapter uniform-cadence regressions, unauthorized retranslation on proportional_approx blocks,
+#     and new scope/negation/number drops on exact_1to1 blocks; honors documented fidelity_exception_reason when a fix needs more words)
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- split \
   --ticket "<ticket.json>" --batches 5 --out-dir "<batches_dir>" --json
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- merge \
   --base "<ticket.json>" --inputs "<part1_edited.json>,<part2_edited.json>" \
   --out "<ticket_edited.json>" --min-overlap 0.25 --json
 
-# 3. Transactional apply (auto-backup + SHA-256 & overlap guards + inline tag preservation + 10-gate verification)
+# 3. Transactional apply (auto-backup + SHA-256, overlap, anti-AI-regression & fidelity guards + inline tag preservation + 10-gate verification)
 /Applications/calibre.app/Contents/MacOS/calibre-debug -e ~/ebook-vn-studio/kit/patch_epub.py -- apply \
   --translated "<translated_epub>" --ticket "<ticket_edited.json>" --source "<source_epub>" \
   --term-rules "<term_rules.json>" --normalize-typography --stitch-splits --dedup-parentheticals \

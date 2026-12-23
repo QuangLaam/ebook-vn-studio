@@ -26,6 +26,7 @@ if REPO_ROOT not in sys.path:
 
 from kit.security import localname, parse_xml_safe, validate_zip_members
 from kit.vi_linguistics import DEFAULT_TONE_STYLE, normalize_tone_style
+from kit.concept_cards import build_draft_concept_cards
 
 DEFAULT_DOMAIN_BANK = os.path.join(REPO_ROOT, "kit", "assets", "domain_glossary_vi.txt")
 DEFAULT_DOMAIN_PACKS_JSON = os.path.join(REPO_ROOT, "kit", "assets", "domain_packs_vi.json")
@@ -877,6 +878,7 @@ def main():
         default=None,
         help=f"Output glossary .txt path (e.g. {DEFAULT_CALIBRE_GLOSSARY}).",
     )
+    parser.add_argument("--cards-out", default=None, help="Optional draft concept-card JSON output path.")
     parser.add_argument("--json", action="store_true", help="Output JSON.")
     args = parser.parse_args()
 
@@ -896,6 +898,12 @@ def main():
         out_path = os.path.expanduser(args.out)
         write_bookfere_glossary(res["entries"], out_path)
         res["output_path"] = out_path
+    if args.cards_out:
+        cards_path = os.path.abspath(os.path.expanduser(args.cards_out))
+        os.makedirs(os.path.dirname(cards_path), exist_ok=True)
+        with open(cards_path, "w", encoding="utf-8") as f:
+            json.dump(build_draft_concept_cards(res["concept_candidates"], args.epub_path), f, ensure_ascii=False, indent=2)
+        res["cards_output_path"] = cards_path
 
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))

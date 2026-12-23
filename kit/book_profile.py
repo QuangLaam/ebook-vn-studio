@@ -20,6 +20,7 @@ if REPO_ROOT not in sys.path:
 from kit.doctor_and_patch import BOOK_CONTEXT_END, BOOK_CONTEXT_START, apply_plugin_config_patch
 from kit.extract_glossary import COMMON_STARTERS, NON_PROPER_TITLE_WORDS, select_domain_packs
 from kit.security import localname, parse_xml_safe, validate_zip_members
+from kit.concept_cards import format_approved_cards_for_book_context, load_concept_cards
 
 VOICE_PRESETS = {
     "technical_standard": {
@@ -190,6 +191,7 @@ def analyze_book_profile(
     pronouns_override: str | None = None,
     extra_note: str | None = None,
     term_policy: str = "auto",
+    concept_cards_path: str | None = None,
 ) -> dict:
     if not os.path.exists(epub_path):
         raise FileNotFoundError(f"Source EPUB not found: {epub_path}")
@@ -333,8 +335,11 @@ def analyze_book_profile(
         f"- Global Pronouns (xưng hô): {pronoun_line}",
         f"- Terminology Policy ({resolved_term_policy}): {term_line}",
         f"- Editorial Focus: {extra_line}",
-        BOOK_CONTEXT_END,
     ]
+    concept_summary = format_approved_cards_for_book_context(load_concept_cards(concept_cards_path)) if concept_cards_path else {"summary": "", "selected": [], "skipped_unverified": 0, "chars_used": 0}
+    if concept_summary["summary"]:
+        card_lines.append(concept_summary["summary"])
+    card_lines.append(BOOK_CONTEXT_END)
     book_context_card = "\n".join(card_lines)
 
     top_entities = [{"name": k, "count": v} for k, v in entity_counts.most_common(12) if v >= 5]
@@ -363,6 +368,7 @@ def analyze_book_profile(
         "recurring_entities": top_entities,
         "book_context_card": book_context_card,
         "card_chars": len(book_context_card),
+        "concept_cards_summary": concept_summary,
     }
 
 
@@ -392,6 +398,7 @@ def main():
         help="Inject this [BOOK CONTEXT] card into Calibre DeepSeek prompt (preserves api_keys).",
     )
     parser.add_argument("--json", action="store_true", help="Output JSON.")
+    parser.add_argument("--concept-cards", default=None, help="Optional approved concept-card JSON path.")
     args = parser.parse_args()
 
     res = analyze_book_profile(
@@ -401,6 +408,7 @@ def main():
         pronouns_override=args.pronouns,
         extra_note=args.note,
         term_policy=args.term_policy,
+        concept_cards_path=args.concept_cards,
     )
     if args.apply_calibre:
         patch_res = apply_plugin_config_patch(book_context=res["book_context_card"])

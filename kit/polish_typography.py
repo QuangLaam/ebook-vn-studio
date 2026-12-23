@@ -295,7 +295,7 @@ def clean_css_hardcoded_colors(css_text: str) -> tuple[str, int]:
         + stats["font_sizes_unlocked"]
         + stats["widths_unlocked"]
     )
-    return cleaned, (1 if changed_count > 0 or cleaned != css_text else 0)
+    return cleaned
 
 
 def strip_old_editorial_css(css_text: str) -> str:
@@ -1146,6 +1146,239 @@ def clean_double_list_bullets(body) -> int:
                         first.text = new_t
                         cleaned += 1
     return cleaned
+
+
+def _strip_leading_pattern_in_element(el, pat: re.Pattern) -> bool:
+    """Strip a regex prefix from the very first non-whitespace text inside an element,
+    handling leading empty anchor/span tags (tail) and single inline wrapper tags."""
+    if el.text and el.text.strip():
+        ls = el.text.lstrip()
+        m = pat.match(ls)
+        if m:
+            lead = len(el.text) - len(ls)
+            el.text = el.text[:lead] + ls[m.end():]
+            return True
+        return False
+    for child in el:
+        if child.text and child.text.strip():
+            ls = child.text.lstrip()
+            m = pat.match(ls)
+            if m:
+                lead = len(child.text) - len(ls)
+                child.text = child.text[:lead] + ls[m.end():]
+                return True
+            return False
+        if child.tail and child.tail.strip():
+            ls = child.tail.lstrip()
+            m = pat.match(ls)
+            if m:
+                lead = len(child.tail) - len(ls)
+                child.tail = child.tail[:lead] + ls[m.end():]
+                return True
+            return False
+    return False
+
+
+def _replace_leading_rparen_with_dot(el) -> bool:
+    """Convert a leading 'N) ' marker at the start of an element into uniform 'N. '."""
+    rparen_re = re.compile(r"^(\d+)\)\s+")
+    if el.text and el.text.strip():
+        ls = el.text.lstrip()
+        m = rparen_re.match(ls)
+        if m:
+            lead = len(el.text) - len(ls)
+            el.text = el.text[:lead] + m.group(1) + ". " + ls[m.end():]
+            return True
+        return False
+    for child in el:
+        if child.text and child.text.strip():
+            ls = child.text.lstrip()
+            m = rparen_re.match(ls)
+            if m:
+                lead = len(child.text) - len(ls)
+                child.text = child.text[:lead] + m.group(1) + ". " + ls[m.end():]
+                return True
+            return False
+        if child.tail and child.tail.strip():
+            ls = child.tail.lstrip()
+            m = rparen_re.match(ls)
+            if m:
+                lead = len(child.tail) - len(ls)
+                child.tail = child.tail[:lead] + m.group(1) + ". " + ls[m.end():]
+                return True
+            return False
+    return False
+
+
+def normalize_list_structures(body) -> dict[str, int]:
+    """Unify mixed list markers deterministically BEFORE or AFTER translation:
+    - Convert <ul> with sequential '(1)...(N)' items into clean <ol> (no double '• (1)').
+    - Strip redundant sequential '1) '/'1. '/' (1) ' prefixes inside <ol><li> (no '1. 1)').
+    - Strip stray leading square/circle symbols ('■', '▪', '•', '●', '◦', '□', ...) inside <li>.
+    - Convert consecutive sibling <p> runs (>=2) starting with '▪ '/'■ ' into real <ul><li>.
+    - Normalize consecutive sibling <p> runs (>=2) starting with '1) ', '2) '... into '1. ', '2. '.
+    """
+    stats = {
+        "ul_paren_to_ol": 0,
+        "ol_manual_num_stripped": 0,
+        "li_symbol_stripped": 0,
+        "p_square_to_ul_groups": 0,
+        "p_square_to_ul_items": 0,
+        "p_rparen_to_dot": 0,
+    }
+    sym_re = re.compile(r"^[•■▪●◦□◆◇▸‣⁃][\s\u00a0]*")
+    paren_prefix_re = re.compile(r"^\(\d+\)\s+")
+    ol_prefix_re = re.compile(r"^(?:\(\d+\)|\d+[\.\)])\s+")
+    p_square_re = re.compile(r"^[▪■][\s\u00a0]+")
+    p_rparen_re = re.compile(r"^(\d+)\)\s+")
+
+    for lst in list(body.iter()):
+        if not isinstance(lst.tag, str) or is_code_element(lst):
+            continue
+        tg = localname(lst).lower()
+        if tg == "ul":
+            lis = [c for c in lst if isinstance(c.tag, str) and localname(c).lower() == "li"]
+            if len(lis) >= 2:
+                seq_ok = True
+                for idx, li in enumerate(lis, 1):
+                    txt = re.sub(r"\s+", " ", "".join(li.itertext())).strip()
+                    if not re.match(rf"^\({idx}\)\s+", txt):
+                        seq_ok = False
+                        break
+                if seq_ok:
+                    lst.tag = f"{{{XHTML_NS}}}ol"
+                    stats["ul_paren_to_ol"] += 1
+                    for li in lis:
+                        if _strip_leading_pattern_in_element(li, paren_prefix_re):
+                            stats["ol_manual_num_stripped"] += 1
+                    continue
+            for li in lis:
+                if _strip_leading_pattern_in_element(li, sym_re):
+                    stats["li_symbol_stripped"] += 1
+        elif tg == "ol":
+            lis = [c for c in lst if isinstance(c.tag, str) and localname(c).lower() == "li"]
+            if len(lis) >= 2:
+                all_seq = True
+                for idx, li in enumerate(lis, 1):
+                    txt = re.sub(r"\s+", " ", "".join(li.itertext())).strip()
+                    if not re.match(rf"^(?:\({idx}\)|{idx}[\.\)])\s+", txt):
+                        all_seq = False
+                        break
+                if all_seq:
+                    for li in lis:
+                        if _strip_leading_pattern_in_element(li, ol_prefix_re):
+                            stats["ol_manual_num_stripped"] += 1
+            for li in lis:
+                if _strip_leading_pattern_in_element(li, sym_re):
+                    stats["li_symbol_stripped"] += 1
+
+    parents_to_scan = []
+    for el in body.iter():
+        if not isinstance(el.tag, str) or is_code_element(el):
+            continue
+        if localname(el).lower() in ("ul", "ol"):
+            continue
+        for k in el:
+            if isinstance(k.tag, str) and localname(k).lower() == "p":
+                txt = re.sub(r"\s+", " ", "".join(k.itertext())).strip()
+                if p_square_re.match(txt) or p_rparen_re.match(txt):
+                    parents_to_scan.append(el)
+                    break
+
+    for par in parents_to_scan:
+        children = list(par)
+        i = 0
+        while i < len(children):
+            ch = children[i]
+            if isinstance(ch.tag, str) and localname(ch).lower() == "p":
+                t0 = re.sub(r"\s+", " ", "".join(ch.itertext())).strip()
+                if p_square_re.match(t0):
+                    run = []
+                    j = i
+                    while j < len(children):
+                        c2 = children[j]
+                        if isinstance(c2.tag, str) and localname(c2).lower() == "p":
+                            t2 = re.sub(r"\s+", " ", "".join(c2.itertext())).strip()
+                            if p_square_re.match(t2):
+                                run.append(c2)
+                                j += 1
+                                continue
+                        break
+                    if len(run) >= 2:
+                        ul_el = etree.Element(f"{{{XHTML_NS}}}ul")
+                        ul_el.set("class", "design101-list")
+                        ul_el.tail = "\n"
+                        par.insert(par.index(run[0]), ul_el)
+                        for p_el in run:
+                            par.remove(p_el)
+                            li_el = etree.SubElement(ul_el, f"{{{XHTML_NS}}}li")
+                            for attr in ("id", "dir", "lang"):
+                                if p_el.get(attr):
+                                    li_el.set(attr, p_el.get(attr))
+                            li_el.text = p_el.text
+                            for sub in list(p_el):
+                                li_el.append(sub)
+                            _strip_leading_pattern_in_element(li_el, p_square_re)
+                            li_el.tail = "\n"
+                            stats["p_square_to_ul_items"] += 1
+                        stats["p_square_to_ul_groups"] += 1
+                        i = j
+                        continue
+            i += 1
+
+        children = list(par)
+        i = 0
+        while i < len(children):
+            ch = children[i]
+            if isinstance(ch.tag, str) and localname(ch).lower() == "p":
+                t0 = re.sub(r"\s+", " ", "".join(ch.itertext())).strip()
+                if p_rparen_re.match(t0):
+                    run = []
+                    j = i
+                    while j < len(children):
+                        c2 = children[j]
+                        if isinstance(c2.tag, str) and localname(c2).lower() == "p":
+                            t2 = re.sub(r"\s+", " ", "".join(c2.itertext())).strip()
+                            if p_rparen_re.match(t2):
+                                run.append(c2)
+                                j += 1
+                                continue
+                        break
+                    if len(run) >= 2:
+                        for p_el in run:
+                            if _replace_leading_rparen_with_dot(p_el):
+                                stats["p_rparen_to_dot"] += 1
+                        i = j
+                        continue
+            i += 1
+
+    return stats
+
+
+def clean_list_css_negative_indents(css_text: str) -> tuple[str, int]:
+    """Reset negative left margins/indents and list-style-type: none on non-TOC .list* CSS rules
+    so converted/publisher lists never hide bullets or push markers off the page edge."""
+    fixes = 0
+    out_parts = []
+    pos = 0
+    for m in re.finditer(r"([^{}]+)(\{[^}]*\})", css_text):
+        out_parts.append(css_text[pos:m.start()])
+        sel = m.group(1)
+        body = m.group(2)
+        if ".list" in sel and ".toc" not in sel.lower():
+            if "list-style-type: none" in body:
+                body = body.replace("list-style-type: none", "list-style-type: inherit")
+                fixes += 1
+            body2 = re.sub(r"margin:\s*([^;]*?)\s+-\d+(?:\.\d+)?em", r"margin: \1 0", body)
+            body2 = re.sub(r"margin-left:\s*-\d+(?:\.\d+)?em", "margin-left: 0", body2)
+            body2 = re.sub(r"text-indent:\s*-\d+(?:\.\d+)?em", "text-indent: 0", body2)
+            if body2 != body:
+                fixes += 1
+                body = body2
+        out_parts.append(sel + body)
+        pos = m.end()
+    out_parts.append(css_text[pos:])
+    return "".join(out_parts), fixes
 
 
 def clean_ocr_quote_gibberish(body) -> int:
@@ -2133,6 +2366,15 @@ def polish_epub(
         "callouts": 0,
         "false_headings_demoted": 0,
         "double_bullets_cleaned": 0,
+        "lists_normalized": {
+            "ul_paren_to_ol": 0,
+            "ol_manual_num_stripped": 0,
+            "li_symbol_stripped": 0,
+            "p_square_to_ul_groups": 0,
+            "p_square_to_ul_items": 0,
+            "p_rparen_to_dot": 0,
+            "css_list_rules_fixed": 0,
+        },
         "symbol_garbage_removed": 0,
         "icon_legend_unstacked": 0,
         "small_icons_styled": 0,
@@ -2259,6 +2501,10 @@ def polish_epub(
             if not css_only and body is not None:
                 summary["false_headings_demoted"] += demote_false_headings(body, toc_anchor_ids)
                 summary["double_bullets_cleaned"] += clean_double_list_bullets(body)
+                if "nav" not in name.lower() and "toc" not in name.lower():
+                    ln_stats = normalize_list_structures(body)
+                    for k_ln, v_ln in ln_stats.items():
+                        summary["lists_normalized"][k_ln] += v_ln
                 summary["symbol_garbage_removed"] += strip_symbol_font_garbage(body)
                 summary["symbol_garbage_removed"] += clean_ocr_quote_gibberish(body)
                 summary["symbol_garbage_removed"] += clean_ocr_stutter_doubles(body)
@@ -2295,6 +2541,8 @@ def polish_epub(
             else:
                 raw_css = zin.read(name).decode("utf-8", errors="ignore")
                 cleaned_css, ast_stats = sanitize_publisher_css(raw_css)
+                cleaned_css, list_css_fixes = clean_list_css_negative_indents(cleaned_css)
+                summary["lists_normalized"]["css_list_rules_fixed"] += list_css_fixes
                 for sk in summary["css_ast_stats"]:
                     summary["css_ast_stats"][sk] += ast_stats.get(sk, 0)
                 if ast_stats.get("colors_cleaned", 0) > 0:
@@ -2430,6 +2678,15 @@ def clean_source_epub(epub_path: str) -> dict:
         "mode": "clean_source",
         "files_processed": 0,
         "double_bullets_cleaned": 0,
+        "lists_normalized": {
+            "ul_paren_to_ol": 0,
+            "ol_manual_num_stripped": 0,
+            "li_symbol_stripped": 0,
+            "p_square_to_ul_groups": 0,
+            "p_square_to_ul_items": 0,
+            "p_rparen_to_dot": 0,
+            "css_list_rules_fixed": 0,
+        },
         "symbol_garbage_removed": 0,
         "headings_cleaned": 0,
     }
@@ -2450,10 +2707,24 @@ def clean_source_epub(epub_path: str) -> dict:
                         body = root.find("./x:body", namespaces=NS)
                         if body is not None:
                             summary["double_bullets_cleaned"] += clean_double_list_bullets(body)
+                            if "nav" not in info.filename.lower() and "toc" not in info.filename.lower():
+                                ln_stats = normalize_list_structures(body)
+                                for k_ln, v_ln in ln_stats.items():
+                                    summary["lists_normalized"][k_ln] += v_ln
                             summary["symbol_garbage_removed"] += strip_symbol_font_garbage(body)
                     summary["headings_cleaned"] += clean_ocr_heading_artifacts(root)
                     data = etree.tostring(root, encoding="utf-8", xml_declaration=True)
                     summary["files_processed"] += 1
+                except Exception:
+                    pass
+                zout.writestr(info.filename, data, compress_type=zipfile.ZIP_DEFLATED)
+            elif info.filename.lower().endswith(".css"):
+                try:
+                    raw_css = data.decode("utf-8", errors="ignore")
+                    cleaned_css, list_css_fixes = clean_list_css_negative_indents(raw_css)
+                    summary["lists_normalized"]["css_list_rules_fixed"] += list_css_fixes
+                    if list_css_fixes > 0:
+                        data = cleaned_css.encode("utf-8")
                 except Exception:
                     pass
                 zout.writestr(info.filename, data, compress_type=zipfile.ZIP_DEFLATED)

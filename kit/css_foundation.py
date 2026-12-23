@@ -703,12 +703,29 @@ blockquote {{
   opacity: 0.92;
 }}
 {rhythm_css}
-ul, ol {{
-  margin: 0.85em 0;
+ul:not(.toc-root):not(.toc-sublist):not([class*="toc"]) {{
+  list-style-type: disc;
+  margin: 0.45em 0 0.55em 0;
   padding-left: 1.45em;
 }}
-li {{
-  margin: 0.28em 0;
+ol:not(.toc-root):not(.toc-sublist):not([class*="toc"]) {{
+  list-style-type: decimal;
+  margin: 0.45em 0 0.55em 0;
+  padding-left: 1.55em;
+}}
+ul:not([class*="toc"]) ul,
+ol:not([class*="toc"]) ul {{
+  list-style-type: circle;
+  margin: 0.22em 0 0.28em 0;
+  padding-left: 1.35em;
+}}
+ul:not([class*="toc"]) > li:not([class*="toc"]),
+ol:not([class*="toc"]) > li:not([class*="toc"]) {{
+  list-style-type: inherit;
+  margin: 0.22em 0;
+  margin-left: 0;
+  padding-left: 0;
+  text-indent: 0;
   line-height: inherit;
 }}
 p.list-bullet {{

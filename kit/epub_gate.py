@@ -271,6 +271,108 @@ def run_epub_gate(
 
         font_report = inspect_epub_embedded_fonts(zf)
 
+    # --- List consistency audit (catches double bullets, 1. 1), • (1), ▪ runs, 1) runs, negative indents) ---
+    list_issues = {
+        "li_manual_symbols": 0,
+        "ol_double_numbers": 0,
+        "ul_paren_number_runs": 0,
+        "p_square_bullet_items": 0,
+        "p_rparen_number_items": 0,
+        "css_list_negative_indents": 0,
+    }
+    list_samples: list[dict] = []
+    _li_sym_re = re.compile(r"^[•■▪●◦□◆◇▸‣⁃][\s\u00a0]*")
+    _p_sq_re = re.compile(r"^[▪■][\s\u00a0]+")
+    _p_rp_re = re.compile(r"^\d+\)\s+")
+
+    for css_txt in css_texts:
+        for blk in re.findall(r"[^{}]+\{[^}]*\}", css_txt):
+            if ".list" in blk and ".toc" not in blk.lower():
+                if re.search(r"margin(?:-left)?\s*:[^;]*-\d+(?:\.\d+)?em", blk):
+                    list_issues["css_list_negative_indents"] += 1
+
+    with zipfile.ZipFile(epub_path, "r") as zf_lst:
+        for lname in sorted(zf_lst.namelist()):
+            if not lname.lower().endswith((".xhtml", ".html", ".htm")):
+                continue
+            low_l = lname.lower()
+            if "nav." in low_l or "toc." in low_l:
+                continue
+            try:
+                lroot = parse_xml_safe(zf_lst.read(lname))
+            except Exception:
+                continue
+            for el in lroot.iter():
+                if not isinstance(el.tag, str) or is_code_element(el):
+                    continue
+                ltg = localname(el).lower()
+                if ltg == "ul":
+                    lis = [c for c in el if isinstance(c.tag, str) and localname(c).lower() == "li"]
+                    if len(lis) >= 2:
+                        seq_paren = True
+                        for idx_l, li in enumerate(lis, 1):
+                            lt = re.sub(r"\s+", " ", "".join(li.itertext())).strip()
+                            if not re.match(rf"^\({idx_l}\)\s+", lt):
+                                seq_paren = False
+                                break
+                        if seq_paren:
+                            list_issues["ul_paren_number_runs"] += 1
+                            if len(list_samples) < 5:
+                                list_samples.append({"file": lname, "kind": "ul_paren_number_run", "count": len(lis)})
+                    for li in lis:
+                        lt = re.sub(r"\s+", " ", "".join(li.itertext())).strip()
+                        if _li_sym_re.match(lt):
+                            list_issues["li_manual_symbols"] += 1
+                            if len(list_samples) < 5:
+                                list_samples.append({"file": lname, "kind": "li_manual_symbol", "preview": lt[:55]})
+                elif ltg == "ol":
+                    lis = [c for c in el if isinstance(c.tag, str) and localname(c).lower() == "li"]
+                    if len(lis) >= 2:
+                        seq_ol = True
+                        for idx_l, li in enumerate(lis, 1):
+                            lt = re.sub(r"\s+", " ", "".join(li.itertext())).strip()
+                            if not re.match(rf"^(?:\({idx_l}\)|{idx_l}[\.\)])\s+", lt):
+                                seq_ol = False
+                                break
+                        if seq_ol:
+                            list_issues["ol_double_numbers"] += len(lis)
+                            if len(list_samples) < 5:
+                                list_samples.append({"file": lname, "kind": "ol_double_number", "count": len(lis)})
+                elif ltg not in ("li", "p"):
+                    kids = list(el)
+                    i_k = 0
+                    while i_k < len(kids):
+                        ck = kids[i_k]
+                        if isinstance(ck.tag, str) and localname(ck).lower() == "p":
+                            tk = re.sub(r"\s+", " ", "".join(ck.itertext())).strip()
+                            if _p_sq_re.match(tk):
+                                rlen = 0
+                                while i_k < len(kids) and isinstance(kids[i_k].tag, str) and localname(kids[i_k].tag).lower() == "p":
+                                    tk2 = re.sub(r"\s+", " ", "".join(kids[i_k].itertext())).strip()
+                                    if not _p_sq_re.match(tk2):
+                                        break
+                                    rlen += 1
+                                    i_k += 1
+                                if rlen >= 2:
+                                    list_issues["p_square_bullet_items"] += rlen
+                                    if len(list_samples) < 5:
+                                        list_samples.append({"file": lname, "kind": "p_square_bullet_run", "count": rlen})
+                                continue
+                            if _p_rp_re.match(tk):
+                                rlen = 0
+                                while i_k < len(kids) and isinstance(kids[i_k].tag, str) and localname(kids[i_k].tag).lower() == "p":
+                                    tk2 = re.sub(r"\s+", " ", "".join(kids[i_k].itertext())).strip()
+                                    if not _p_rp_re.match(tk2):
+                                        break
+                                    rlen += 1
+                                    i_k += 1
+                                if rlen >= 2:
+                                    list_issues["p_rparen_number_items"] += rlen
+                                    if len(list_samples) < 5:
+                                        list_samples.append({"file": lname, "kind": "p_rparen_number_run", "count": rlen})
+                                continue
+                        i_k += 1
+
     font_face_blocks = [
         blk.lower()
         for css_txt in css_texts
@@ -362,6 +464,15 @@ def run_epub_gate(
             "skipped": True,
             "note": "Pass --source <orig.epub|pdf> to run 1-1 source-vs-translation parity check",
         }
+
+    list_issue_total = sum(list_issues.values())
+    gates["list_consistency"] = {
+        "ok": list_issue_total == 0,
+        "status": "PASS" if list_issue_total == 0 else "FAIL",
+        "total_issues": list_issue_total,
+        "details": list_issues,
+        "samples": list_samples,
+    }
 
     gates["epub_conformance"] = run_epub_conformance(
         epub_path,

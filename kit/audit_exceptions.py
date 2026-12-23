@@ -34,6 +34,12 @@ from kit.code_guard import (
 from kit.compare_books import _resolve_spine_and_ncx
 from kit.extract_glossary import load_keep_en_terms, select_domain_packs
 from kit.security import XHTML_NS, localname, parse_xml_safe, validate_zip_members
+from kit.semantic_fidelity import (
+    count_long_dense_sentences_unified,
+    inspect_bilingual_fidelity,
+    inspect_passive_polarity_vi,
+    split_sentences_vi,
+)
 
 VI_DIACRITIC_RE = re.compile(
     r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ"
@@ -136,29 +142,20 @@ def _count_mid_title_case(text: str) -> int:
 
 
 def _count_long_dense_sentences(prose_text: str) -> int:
-    """Count sentences with >= 35 words or >= 25 words with >= 3 commas/semicolons."""
-    count = 0
-    for s in re.split(r"[.!?…]+", prose_text):
-        s = s.strip()
-        if not s:
-            continue
-        words = len(s.split())
-        punct = s.count(",") + s.count(";")
-        if words >= 35 or (words >= 25 and punct >= 3):
-            count += 1
-    return count
+    """Shared abbreviation/decimal-safe dense-sentence metric."""
+    return count_long_dense_sentences_unified(prose_text)[1]
 
 
 def _count_uniform_cadence_runs(prose_text: str) -> int:
-    """Count robotic runs of >=4 consecutive sentences with nearly identical word counts."""
-    sents = [s.strip() for s in re.split(r"[.!?…]+", prose_text) if s.strip()]
+    """Count robotic runs of >=4 truly consecutive sentences (>=6w each) with nearly identical word counts."""
+    sents = split_sentences_vi(prose_text)
     lengths = [len(re.findall(r"\b[^\W\d_]+\b", s)) for s in sents]
-    lengths = [n for n in lengths if n >= 6]
+    lengths = [n for n in lengths if n > 0]
     runs = 0
     i = 0
     while i + 3 < len(lengths):
         window = lengths[i : i + 4]
-        if max(window) - min(window) <= 3:
+        if min(window) >= 6 and max(window) - min(window) <= 3:
             runs += 1
             i += 4
         else:
@@ -270,7 +267,9 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
             # Collect prose across leaf p, li, blockquote, and h1-h6 (excluding code & <nav>)
             # so bullet-heavy guides are measured accurately in style_health.
             _style_tags = {"p", "li", "blockquote", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6"}
+            _heading_tags = {"h1", "h2", "h3", "h4", "h5", "h6"}
             heading_texts = []
+            block_sequence = []
             body = root.find(f".//{{{XHTML_NS}}}body")
             if body is not None:
                 for el in body.iter():
@@ -291,8 +290,12 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
                     p_txt = extract_prose_without_code(el)
                     if p_txt:
                         prose_parts.append(p_txt)
-                        if el_tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+                        tag_cls = "heading" if el_tag in _heading_tags else ("cell" if el_tag in ("td", "th") else el_tag)
+                        block_sequence.append((tag_cls, p_txt))
+                        if el_tag in _heading_tags:
                             heading_texts.append(p_txt)
+            if not block_sequence:
+                block_sequence = [("p", x["prose_text"]) for x in paras if not x["is_code"] and x["prose_text"]]
             full_text = " ".join("".join(body.itertext()).split()) if body is not None else " ".join(x["text"] for x in paras)
             prose_text = " ".join(prose_parts) if prose_parts else full_text
             stem = os.path.splitext(posixpath.basename(path))[0].lower()
@@ -301,6 +304,7 @@ def _extract_spine_chapters(epub_path: str) -> list[dict]:
                 "stem": stem,
                 "paras": paras,
                 "headings": heading_texts,
+                "block_sequence": block_sequence,
                 "text": full_text,
                 "prose_text": prose_text,
                 "chars": len(full_text),
@@ -369,6 +373,13 @@ def audit_epub_exceptions(
     style_opaque_total = 0
     style_heading_tc_total = 0
     style_hotspots: list[dict] = []
+    passive_polarity_total = 0
+    fidelity_exact_paras_checked = 0
+    fidelity_approx_chapters_skipped = 0
+    fidelity_scope_drops = 0
+    fidelity_negation_drops = 0
+    fidelity_numeric_drops = 0
+    fidelity_hedge_advisories = 0
 
     for idx, ch in enumerate(vi_chapters):
         fname = ch["file"]
@@ -499,8 +510,20 @@ def audit_epub_exceptions(
             for pat, _label in ACADEMIC_STIFFNESS_PATTERNS:
                 ch_acad_hits += len(pat.findall(prose_text))
             style_academic_total += ch_acad_hits
-            ch_long_dense = _count_long_dense_sentences(prose_text)
+            non_hdr_blocks = [
+                bt
+                for t_cls, bt in (ch.get("block_sequence") or [])
+                if t_cls != "heading" and bt and not is_bibliography_or_citation(bt)
+            ]
+            ch_long_dense = (
+                sum(_count_long_dense_sentences(bt) for bt in non_hdr_blocks)
+                if non_hdr_blocks is not None and ch.get("block_sequence") is not None
+                else _count_long_dense_sentences(prose_text)
+            )
             style_long_dense_total += ch_long_dense
+            for p in ch.get("paras") or []:
+                if not p.get("is_code") and not p.get("is_biblio"):
+                    passive_polarity_total += len(inspect_passive_polarity_vi(p.get("prose_text") or ""))
             opaque_breakdown: Counter[str] = Counter()
             for pat, label in OPAQUE_CALQUE_PATTERNS:
                 cnt = len(pat.findall(prose_text))
@@ -651,7 +674,49 @@ def audit_epub_exceptions(
             if _is_front_or_back_matter(base_stem):
                 continue
             src_ch = src_by_stem.get(base_stem)
-            if not src_ch or src_ch["chars"] < 600:
+            if not src_ch:
+                continue
+
+            # Paragraph-level semantic fidelity tally ONLY on structurally ordered exact 1-to-1 match
+            if len(grp["files"]) == 1:
+                vi_single = next((c for c in vi_chapters if c["file"] == grp["files"][0]), None)
+                src_seq = src_ch.get("block_sequence") or []
+                vi_seq = (vi_single.get("block_sequence") or []) if vi_single else []
+                structurally_compatible = (
+                    bool(vi_single)
+                    and bool(src_seq)
+                    and len(src_seq) == len(vi_seq)
+                    and all(
+                        s_cls == v_cls
+                        and not (
+                            (len(sp.strip()) >= 120 and len(vp.strip()) <= 10)
+                            or (len(vp.strip()) >= 120 and len(sp.strip()) <= 10)
+                        )
+                        for (s_cls, sp), (v_cls, vp) in zip(src_seq, vi_seq)
+                    )
+                )
+                if structurally_compatible:
+                    for (s_cls, s_p), (_v_cls, v_p) in zip(src_seq, vi_seq):
+                        if s_cls == "heading" or is_bibliography_or_citation(v_p):
+                            continue
+                        fidelity_exact_paras_checked += 1
+                        fid = inspect_bilingual_fidelity(s_p, v_p, "exact_1to1")
+                        for h in fid["hard_issues"]:
+                            if "scope_qualifier_drop" in h:
+                                fidelity_scope_drops += 1
+                            elif "negation_drop" in h:
+                                fidelity_negation_drops += 1
+                            elif "numeric_fact_drop" in h:
+                                fidelity_numeric_drops += 1
+                        for adv in fid["advisory_issues"]:
+                            if "hedge_overcertainty" in adv:
+                                fidelity_hedge_advisories += 1
+                else:
+                    fidelity_approx_chapters_skipped += 1
+            else:
+                fidelity_approx_chapters_skipped += 1
+
+            if src_ch["chars"] < 600:
                 continue
             paired_chapters_checked += 1
             rep_file = grp["files"][0]
@@ -750,6 +815,15 @@ def audit_epub_exceptions(
                 "heading_title_case_hits": style_heading_tc_total,
                 "long_dense_sentences": style_long_dense_total,
                 "top_hotspot_chapters": sorted(style_hotspots, key=lambda x: -x["total"])[:5],
+            },
+            "fidelity_health": {
+                "exact_aligned_paras_checked": fidelity_exact_paras_checked,
+                "approx_chapters_skipped": fidelity_approx_chapters_skipped,
+                "scope_qualifier_drops": fidelity_scope_drops,
+                "negation_drops": fidelity_negation_drops,
+                "numeric_fact_drops": fidelity_numeric_drops,
+                "hedge_overcertainty_advisories": fidelity_hedge_advisories,
+                "passive_polarity_suspects": passive_polarity_total,
             },
         },
         "exceptions": sorted(
